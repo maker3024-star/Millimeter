@@ -1,0 +1,167 @@
+/* =========================================================================
+   화면: 내 정보 (본인)
+   - 이름/권한/일당은 관리자만 수정 (읽기 전용)
+   - 연락처·비상연락처·계좌는 본인이 수정 가능
+   ========================================================================= */
+
+import * as data from "../lib/data.js";
+import * as calc from "../lib/calc.js";
+import * as ui from "../lib/ui.js";
+
+const { el, esc, icons, toast } = ui;
+
+export async function renderProfile(root, ctx) {
+  const token = root.dataset.token;
+  const alive = () => root.dataset.token === token && document.body.contains(root);
+  root.replaceChildren(ui.loadingBlock());
+
+  let profile = ctx.profile;
+  try {
+    profile = (await data.getUserProfile(ctx.profile.uid)) || ctx.profile;
+  } catch (error) {
+    /* 오프라인 등: 기존 정보로 표시 */
+  }
+  if (!alive()) return;
+  ctx.state.profile = profile;
+
+  const header = el(
+    "div",
+    { class: "section-head" },
+    el("div", {}, el("h2", { class: "screen-title" }, "내 정보"), el("p", { class: "screen-sub" }, "연락처와 계좌만 직접 수정할 수 있습니다.")),
+    ctx.isAdmin
+      ? el("button", { class: "btn btn--soft btn--sm btn--inline", type: "button", onclick: () => ctx.go("team") }, "팀원 관리")
+      : null
+  );
+
+  const summaryCard = el(
+    "section",
+    { class: "card profile-card" },
+    el("span", { class: "avatar avatar--lg" }, profile.name.slice(0, 1)),
+    el(
+      "div",
+      { class: "profile-card__id" },
+      el("h3", {}, profile.name),
+      el("p", { class: "muted" }, profile.email || "이메일 없음"),
+      el("span", { class: `pill ${profile.role === "admin" ? "pill--admin" : "pill--member"}` }, profile.role === "admin" ? "관리자" : "일반 팀원")
+    ),
+    el("dl", { class: "kv kv--plain" }, kv("일당", calc.fmtWon(profile.dailyWage)), kv("권한", profile.role === "admin" ? "전체 관리" : "본인 기록만"))
+  );
+
+  const form = el("form", { class: "card" });
+  form.innerHTML = `
+    <h3 class="card__title">연락처 · 계좌</h3>
+    <div class="field-grid">
+      <label class="field">
+        <span class="field__label">연락처</span>
+        <input class="field__input" name="phone" type="tel" inputmode="tel" value="${esc(profile.phone)}" placeholder="010-0000-0000" />
+      </label>
+      <label class="field">
+        <span class="field__label">비상연락처</span>
+        <input class="field__input" name="emergencyContact" type="tel" inputmode="tel" value="${esc(profile.emergencyContact)}" placeholder="가족 연락처" />
+      </label>
+      <label class="field">
+        <span class="field__label">은행명</span>
+        <input class="field__input" name="bankName" type="text" value="${esc(profile.bankName)}" placeholder="예: 국민은행" />
+      </label>
+      <label class="field">
+        <span class="field__label">예금주</span>
+        <input class="field__input" name="accountHolder" type="text" value="${esc(profile.accountHolder)}" placeholder="예금주 이름" />
+      </label>
+      <label class="field field--full">
+        <span class="field__label">계좌번호</span>
+        <input class="field__input" name="accountNumber" type="text" inputmode="numeric" value="${esc(profile.accountNumber)}" placeholder="000-0000-0000" />
+      </label>
+    </div>
+    ${profile.notes ? `<p class="muted small">관리자 메모: ${esc(profile.notes)}</p>` : ""}
+    <button class="btn btn--primary" type="submit">저장</button>
+  `;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await data.saveMyContact(profile.uid, ui.formValues(form));
+      toast("내 정보를 저장했습니다.");
+      ctx.refresh();
+    } catch (error) {
+      toast(data.errorMessage(error), "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  const helpCard = el(
+    "section",
+    { class: "card" },
+    el("h3", { class: "card__title" }, "사용 안내"),
+    el(
+      "ul",
+      { class: "help-list" },
+      el("li", {}, "홈 화면에 추가: iPhone은 Safari 공유 버튼 → ‘홈 화면에 추가’, Android는 Chrome 메뉴(⋮) → ‘홈 화면에 추가’."),
+      el("li", {}, "출근/퇴근은 현장 반경 안에서만 기록됩니다. 위치 권한을 ‘허용’으로 두세요."),
+      el("li", {}, "근무 중 이동이 있으면 ‘이동 · 경유지 체크인’으로 위치를 남기면 퇴근 후 동선을 볼 수 있습니다."),
+      el("li", {}, "공수: 08:00~17:00(점심 12:00~13:00 제외) 1공수, 17:00 이후 시간당 0.125공수.")
+    )
+  );
+
+  const appCard = el(
+    "section",
+    { class: "card" },
+    el("h3", { class: "card__title" }, "앱 정보"),
+    el(
+      "dl",
+      { class: "kv" },
+      kv("버전", "1.0.0 (테스트 버전)"),
+      kv("저장 위치", "Firebase Firestore · attendance 컬렉션"),
+      kv("설치", "브라우저 메뉴에서 ‘홈 화면에 추가’")
+    ),
+    el(
+      "button",
+      {
+        class: "btn btn--soft",
+        type: "button",
+        onclick: async () => {
+          if (!profile.email) {
+            toast("등록된 이메일이 없습니다. 관리자에게 문의하세요.", "error");
+            return;
+          }
+          const ok = await ui.confirmDialog({
+            title: "비밀번호 재설정",
+            message: `${profile.email} 로 비밀번호 재설정 메일을 보낼까요?`,
+            confirmLabel: "메일 보내기",
+          });
+          if (!ok) return;
+          try {
+            await data.requestPasswordReset(profile.email);
+            toast("재설정 메일을 보냈습니다. 메일함을 확인해 주세요.");
+          } catch (error) {
+            toast(data.errorMessage(error), "error");
+          }
+        },
+      },
+      "비밀번호 재설정 메일 받기"
+    ),
+    el(
+      "button",
+      {
+        class: "btn btn--ghost",
+        type: "button",
+        onclick: async () => {
+          const ok = await ui.confirmDialog({
+            title: "로그아웃",
+            message: "이 기기에서 로그아웃할까요?",
+            confirmLabel: "로그아웃",
+          });
+          if (ok) await data.logout();
+        },
+      },
+      "로그아웃"
+    )
+  );
+
+  root.replaceChildren(header, summaryCard, form, helpCard, appCard);
+}
+
+function kv(label, value) {
+  return el("div", { class: "kv__row" }, el("dt", {}, label), el("dd", {}, value));
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#173e35" />
+    <meta name="description" content="밀리미터 출석부 — 목수팀 출퇴근·공수·정산 관리" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="밀리미터" />
+    <meta name="color-scheme" content="light" />
+    <title>밀리미터 출석부</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot-screen">
+        <span class="brand-mark brand-mark--lg" aria-hidden="true">
+          <svg viewBox="0 0 32 32"><rect x="2" y="9" width="28" height="14" rx="4" fill="currentColor" /><path d="M8 9v5M12 9v3M16 9v5M20 9v3M24 9v5" stroke="#eef1f4" stroke-width="1.6" stroke-linecap="round" /></svg>
+        </span>
+        <p class="boot-screen__text">밀리미터 출석부</p>
+        <span class="spinner"></span>
+      </div>
+    </div>
+
+    <noscript>
+      <div class="noscript">이 앱을 사용하려면 브라우저의 JavaScript를 켜 주세요.</div>
+    </noscript>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
