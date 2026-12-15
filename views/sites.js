@@ -108,11 +108,19 @@ export async function renderSites(root, ctx) {
         </label>
         <label class="field field--full">
           <span class="field__label">주소</span>
-          <div class="input-with-btn">
-            <input class="field__input" name="address" type="text" value="${esc(site?.address || "")}" placeholder="예: 서울 종로구 삼청동 30-2" />
-            <button class="btn btn--soft btn--sm" type="button" id="geocode-btn">주소로 좌표 찾기</button>
+          <input class="field__input" name="address" type="text" value="${esc(site?.address || "")}" placeholder="예: 서울 종로구 삼청동 30-2" />
+          <div class="geo-actions">
+            <button class="btn btn--primary btn--sm" type="button" id="geocode-btn">주소로 좌표 찾기</button>
+            <button class="btn btn--soft btn--sm" type="button" id="postcode-btn">도로명으로 찾기</button>
           </div>
         </label>
+        <div class="field field--full postcode-wrap" id="postcode-wrap" hidden>
+          <div class="postcode-wrap__head">
+            <span class="field__label">도로명·지번 주소 검색</span>
+            <button class="text-btn" type="button" id="postcode-close">닫기</button>
+          </div>
+          <div class="postcode-embed" id="postcode-embed"></div>
+        </div>
         <div class="field field--full">
           <div class="input-with-btn">
             <span class="muted small" id="geo-status">현장에 계시면 ‘현재 위치로 좌표 넣기’를 눌러 GPS 좌표를 바로 채울 수 있습니다.</span>
@@ -203,66 +211,142 @@ export async function renderSites(root, ctx) {
       }
     });
 
-    body.querySelector("#geocode-btn").addEventListener("click", async (event) => {
-      const button = event.currentTarget;
-      const address = body.querySelector('[name="address"]').value.trim();
-      const name = body.querySelector('[name="name"]').value.trim();
-      const queryText = address || name;
-      if (!queryText) {
+    /* ---------- 주소 → 좌표 : 정밀 검색(ArcGIS) + 도로명 검색(다음 우편번호) ---------- */
+    const addressInput = body.querySelector('[name="address"]');
+    const resultsBox = body.querySelector("#geocode-results");
+    const geocodeBtn = body.querySelector("#geocode-btn");
+    const postcodeBtn = body.querySelector("#postcode-btn");
+    const postcodeWrap = body.querySelector("#postcode-wrap");
+
+    const applyResult = (item) => {
+      body.querySelector('[name="lat"]').value = Number(item.lat).toFixed(6);
+      body.querySelector('[name="lng"]').value = Number(item.lon).toFixed(6);
+      if (!addressInput.value.trim() && item.name) addressInput.value = item.name;
+      updateMapLinks();
+    };
+
+    const renderGeoResults = (results) => {
+      const hasPrecise = results.some((item) => item.accuracy?.kind === "precise");
+      resultsBox.replaceChildren(
+        el("p", { class: "field__label" }, "검색 결과 — 선택하면 좌표가 들어갑니다"),
+        el(
+          "p",
+          { class: `geo-hint ${hasPrecise ? "" : "geo-hint--warn"}` },
+          hasPrecise
+            ? "‘정확’은 건물·번지 단위 좌표입니다. 현장 건물과 같은 항목을 고르세요."
+            : "건물·번지 결과가 없습니다. 아래는 도로·동 단위 위치라 ‘지도에서 확인’으로 꼭 봐 주세요."
+        ),
+        el(
+          "div",
+          { class: "geocode-list" },
+          results.map((item) =>
+            el(
+              "button",
+              {
+                class: "geocode-item",
+                type: "button",
+                onclick: () => {
+                  applyResult(item);
+                  const kind = item.accuracy?.kind;
+                  if (kind === "precise") {
+                    toast("정확한 좌표를 입력했습니다.");
+                  } else if (kind === "check") {
+                    toast("좌표를 입력했습니다. ‘지도에서 확인’으로 건물 위치를 확인해 주세요.", "error");
+                  } else {
+                    toast("대략 위치로 좌표를 넣었습니다. ‘지도에서 확인’으로 위치를 꼭 확인해 주세요.", "error");
+                  }
+                },
+              },
+              el("strong", {}, item.name || "주소"),
+              item.subtitle ? el("span", { class: "muted small" }, item.subtitle) : null,
+              el(
+                "span",
+                { class: "geocode-item__tags" },
+                item.accuracy ? el("span", { class: `badge badge--${item.accuracy.kind}` }, item.accuracy.label) : null,
+                el("span", { class: "badge badge--coord" }, `${Number(item.lat).toFixed(5)}, ${Number(item.lon).toFixed(5)}`)
+              )
+            )
+          )
+        )
+      );
+    };
+
+    const runGeocode = async (queryText, { autoPick = false } = {}) => {
+      const query = String(queryText || addressInput.value.trim() || body.querySelector('[name="name"]').value.trim()).trim();
+      if (!query) {
         toast("주소를 먼저 입력해 주세요.", "error");
         return;
       }
-      button.disabled = true;
-      button.textContent = "검색 중…";
+      const label = geocodeBtn.textContent;
+      geocodeBtn.disabled = true;
+      geocodeBtn.textContent = "검색 중…";
+      resultsBox.replaceChildren(el("p", { class: "muted small" }, "건물·번지 단위의 정밀 좌표를 찾는 중…"));
       try {
-        const results = await geocode(queryText);
-        const box = body.querySelector("#geocode-results");
+        const results = await geocode(query);
         if (!results.length) {
-          box.replaceChildren(
+          resultsBox.replaceChildren(
             el(
               "div",
               { class: "inline-warn" },
-              el("p", {}, "주소를 찾지 못했습니다."),
-              el("p", {}, "예: 성북구 월계로 32 처럼 구·동 이름이나 도로명까지만 넣어 보세요."),
+              el("p", {}, "이 주소로는 좌표를 찾지 못했습니다."),
+              el("p", {}, "‘도로명으로 찾기’로 정확한 도로명 주소를 골라 보세요."),
               el("p", {}, "현장에 계시면 위의 ‘현재 위치로 좌표 넣기’가 가장 정확합니다.")
             )
           );
-        } else {
-          box.replaceChildren(
-            el("p", { class: "field__label" }, "검색 결과 — 선택하면 좌표가 들어갑니다"),
-            el(
-              "div",
-              { class: "geocode-list" },
-              results.map((item) =>
-                el(
-                  "button",
-                  {
-                    class: "geocode-item",
-                    type: "button",
-                    onclick: () => {
-                      body.querySelector('[name="lat"]').value = Number(item.lat).toFixed(6);
-                      body.querySelector('[name="lng"]').value = Number(item.lon).toFixed(6);
-                      if (!body.querySelector('[name="address"]').value.trim()) {
-                        body.querySelector('[name="address"]').value = item.display_name;
-                      }
-                      updateMapLinks();
-                      toast("좌표를 입력했습니다.");
-                    },
-                  },
-                  el("strong", {}, item.name || item.display_name.split(",")[0]),
-                  el("span", { class: "muted small" }, item.display_name),
-                  item.note ? el("span", { class: "muted small" }, `· ${item.note}`) : null,
-                  el("span", { class: "badge" }, `${Number(item.lat).toFixed(5)}, ${Number(item.lon).toFixed(5)}`)
-                )
-              )
-            )
-          );
+          return;
+        }
+        renderGeoResults(results);
+        const top = results[0];
+        if (autoPick && top?.accuracy?.kind === "precise" && Number(top.score) >= 90) {
+          applyResult(top);
+          toast("공식 도로명 주소로 정밀 좌표를 입력했습니다.");
         }
       } catch (error) {
+        resultsBox.replaceChildren(
+          el("div", { class: "inline-warn" }, el("p", {}, "주소 검색에 실패했습니다. 네트워크를 확인하거나 좌표를 직접 입력해 주세요."))
+        );
         toast("주소 검색에 실패했습니다. 네트워크를 확인하거나 좌표를 직접 입력해 주세요.", "error");
       } finally {
-        button.disabled = false;
-        button.textContent = "주소로 좌표 찾기";
+        geocodeBtn.disabled = false;
+        geocodeBtn.textContent = label || "주소로 좌표 찾기";
+      }
+    };
+
+    geocodeBtn.addEventListener("click", () => runGeocode());
+    body.querySelector("#postcode-close").addEventListener("click", () => {
+      postcodeWrap.hidden = true;
+    });
+
+    /* 다음 우편번호(도로명 주소) 검색 — 팝업을 쓰지 않고 모달 안에 그대로 삽입 */
+    postcodeBtn.addEventListener("click", async () => {
+      const label = postcodeBtn.textContent;
+      postcodeBtn.disabled = true;
+      postcodeBtn.textContent = "불러오는 중…";
+      try {
+        const Postcode = await loadDaumPostcode();
+        const host = body.querySelector("#postcode-embed");
+        host.replaceChildren();
+        postcodeWrap.hidden = false;
+        new Postcode({
+          oncomplete: (selected) => {
+            const roadAddress = selected.roadAddress || "";
+            const jibunAddress = selected.jibunAddress || "";
+            const base = roadAddress || jibunAddress || selected.address || "";
+            if (!base) return;
+            addressInput.value = selected.buildingName ? `${base} (${selected.buildingName})` : base;
+            // 우편번호 창은 숨기기만 합니다(내부 iframe 정리는 다음에 열 때/스크립트가 직접 처리).
+            postcodeWrap.hidden = true;
+            runGeocode(base, { autoPick: true });
+          },
+        }).embed(host);
+        fitPostcodeLayer(host);
+        postcodeWrap.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } catch (error) {
+        postcodeWrap.hidden = true;
+        toast("도로명 검색을 불러오지 못했습니다. ‘주소로 좌표 찾기’를 이용해 주세요.", "error");
+      } finally {
+        postcodeBtn.disabled = false;
+        postcodeBtn.textContent = label || "도로명으로 찾기";
       }
     });
 
@@ -333,13 +417,106 @@ export async function renderSites(root, ctx) {
   }
 }
 
-/* ---------------- 주소 → 좌표 (OpenStreetMap Nominatim + Photon) ----------------
-   무료 지도 데이터는 한국의 상세 번지·건물·층 정보가 거의 없습니다.
-   그래서 ① 입력한 주소 그대로 → ② Photon(다른 검색 엔진) → ③ 번지·층·호수를 뺀
-   도로명/동 단위 순서로 자동 재검색해서, 하나라도 좌표를 찾아 줍니다. */
+/* ---------------- 주소 → 좌표 ----------------
+   ① ArcGIS World Geocoder(한국 건물·번지 도로명 주소 DB 포함)를 먼저 써서
+      건물·번지 단위의 정밀 좌표를 찾고,
+   ② ArcGIS가 아무 결과도 주지 못할 때만 OpenStreetMap Nominatim·Photon으로
+      도로·동 단위의 대략 좌표를 찾습니다.
+   결과마다 ‘정확(건물/번지)’ 또는 ‘대략(동/읍 중심)’ 배지를 붙여
+   사용자가 어떤 좌표를 고르는지 알 수 있게 합니다. */
+
+const ARCGIS_URL = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates";
+const POSTCODE_SRC = "https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js";
+/* 예전 주소(t1.daumcdn.net)는 2026-12-20 종료 예정 → 새 주소 우선, 실패 시 예전 주소 */
+const POSTCODE_SRC_FALLBACK = "https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js";
+
+/* 건물·번지 단위로 볼 수 있는 ArcGIS 주소 유형 */
+const PRECISE_TYPES = new Set(["PointAddress", "StreetAddress", "StreetInt", "POI"]);
+const ADDR_TYPE_LABEL = {
+  PointAddress: "건물·번지 지점",
+  StreetAddress: "도로상 위치(건물 중심)",
+  StreetInt: "도로 교차점",
+  POI: "지명·시설물 위치",
+  Postal: "우편번호 구역 중심",
+  Locality: "동·읍면 중심",
+  Subregion: "시·군 중심",
+  Region: "시·도 중심",
+};
+
+/* 주소 유형 + 매칭 점수로 정확도 등급을 매깁니다.
+   점수가 낮은 POI·지명은 건물 위치가 아닐 수 있어 ‘확인 필요’로 내립니다. */
+function accuracyOf(addrType, score) {
+  const value = Number(score) || 0;
+  if (PRECISE_TYPES.has(addrType)) {
+    if (value >= 90) return { kind: "precise", label: "정확 · 건물/번지" };
+    return { kind: "check", label: "확인 필요 · 지도 확인" };
+  }
+  return { kind: "rough", label: "대략 · 동/읍 중심" };
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* 다음 우편번호 스크립트는 버튼을 눌렀을 때만 받아 옵니다(초기 로딩 부담 없음). */
+const POSTCODE_SOURCES = [POSTCODE_SRC, POSTCODE_SRC_FALLBACK];
+
+function loadScriptOnce(src, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      script.onload = null;
+      script.onerror = null;
+      fn(value);
+    };
+    script.onload = () => finish(resolve);
+    script.onerror = () => {
+      script.remove();
+      finish(reject, new Error(`스크립트를 불러오지 못했습니다: ${src}`));
+    };
+    setTimeout(() => {
+      if (settled) return;
+      script.remove();
+      finish(reject, new Error(`스크립트 로딩 시간 초과: ${src}`));
+    }, timeoutMs);
+    document.head.appendChild(script);
+  });
+}
+
+let postcodeLoader = null;
+function loadDaumPostcode() {
+  if (window.daum?.Postcode) return Promise.resolve(window.daum.Postcode);
+  if (postcodeLoader) return postcodeLoader;
+  postcodeLoader = (async () => {
+    for (const src of POSTCODE_SOURCES) {
+      try {
+        await loadScriptOnce(src);
+        if (window.daum?.Postcode) return window.daum.Postcode;
+      } catch (error) {
+        /* 다른 CDN 주소로 다시 시도 */
+      }
+    }
+    postcodeLoader = null;
+    throw new Error("도로명 검색을 불러오지 못했습니다.");
+  })();
+  return postcodeLoader;
+}
+
+/* 다음 우편번호는 500×500 고정 레이어로 들어오기 때문에,
+   모달 폭(휴대폰 360px 등)에 맞게 100%로 늘려 잘리지 않게 합니다. */
+function fitPostcodeLayer(host) {
+  if (!host) return;
+  const layer = host.querySelector(":scope > div") || host.firstElementChild;
+  if (!layer) return;
+  layer.style.width = "100%";
+  layer.style.height = "100%";
+  layer.style.minWidth = "0";
+}
+
+/* 검색어 정리: 괄호·층·호수와 ‘현장’ 같은 군더더기를 빼고도 검색합니다. */
 function buildSearchQueries(raw) {
   const full = String(raw || "")
     .replace(/\([^)]*\)/g, " ")
@@ -355,10 +532,16 @@ function buildSearchQueries(raw) {
     list.push({ query: value, note: note || "" });
   };
 
-  push(full, "");
+  // 주소가 아닌 군더더기 단어(현장·공사·근처 등) 제거
+  const cleaned = full
+    .replace(/(^|\s)(현장명|공사현장|현장|공사|근처|부근|맞은편|건너편|옆|앞|뒤편)(?=\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  push(cleaned || full, "");
 
   // 층·호수 같은 상세 정보 제거
-  const noUnit = full
+  const noUnit = (cleaned || full)
     .replace(/지하\s*\d+\s*층?/g, " ")
     .replace(/\d+\s*층/g, " ")
     .replace(/\d+\s*호/g, " ")
@@ -387,6 +570,45 @@ function buildSearchQueries(raw) {
   return list;
 }
 
+/* ① ArcGIS World Geocoder — 한국 건물·번지 단위 정밀 좌표 */
+async function searchArcGIS(query, note = "") {
+  try {
+    const url =
+      `${ARCGIS_URL}?f=json&countryCode=KOR&maxLocations=6&outFields=Match_addr,Addr_type` +
+      `&outSR=4326&forStorage=false&langCode=ko&SingleLine=${encodeURIComponent(query)}`;
+    const response = await fetch(url, { headers: { Accept: "application/json" } });
+    if (!response.ok) return [];
+    const payload = (await response.json()) || {};
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+    return candidates
+      .filter((item) => Number.isFinite(item?.location?.x) && Number.isFinite(item?.location?.y))
+      .map((item) => {
+        const attrs = item.attributes || {};
+        const addrType = String(attrs.Addr_type || "");
+        const score = Number(item.score) || 0;
+        const matchAddress = String(attrs.Match_addr || item.address || query).trim();
+        const fullAddress = String(item.address || "").trim();
+        const typeLabel = ADDR_TYPE_LABEL[addrType] || addrType || "주소";
+        return {
+          source: "arcgis",
+          name: matchAddress,
+          subtitle: [fullAddress && fullAddress !== matchAddress ? fullAddress : "", typeLabel, note]
+            .filter(Boolean)
+            .join(" · "),
+          lat: Number(item.location.y),
+          lon: Number(item.location.x),
+          score,
+          addrType,
+          accuracy: accuracyOf(addrType, score),
+        };
+      })
+      // 점수 낮은 지명(POI)은 다른 동네일 때가 많아 건물 주소로 쓰지 않습니다.
+      .filter((item) => (item.addrType === "POI" ? Number(item.score) >= 95 : true));
+  } catch (error) {
+    return [];
+  }
+}
+
 async function searchNominatim(query, note = "") {
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&countrycodes=kr&limit=5&accept-language=ko&q=${encodeURIComponent(query)}`;
@@ -394,11 +616,13 @@ async function searchNominatim(query, note = "") {
     if (!response.ok) return [];
     const list = (await response.json()) || [];
     return list.map((item) => ({
+      source: "osm",
       name: item.name || (item.display_name || query).split(",")[0],
-      display_name: item.display_name || query,
+      subtitle: [item.display_name || query, note].filter(Boolean).join(" · "),
       lat: Number(item.lat),
       lon: Number(item.lon),
-      note,
+      score: 0,
+      accuracy: { kind: "rough", label: "대략 · 도로/지번 추정" },
     }));
   } catch (error) {
     return [];
@@ -422,11 +646,13 @@ async function searchPhoton(query, note = "") {
         const road = props.street ? `${props.street}${props.housenumber ? ` ${props.housenumber}` : ""}` : "";
         const parts = [props.name, road, props.district, props.city, props.state].filter(Boolean);
         return {
+          source: "osm",
           name: props.name || road || props.city || query,
-          display_name: Array.from(new Set(parts)).join(", ") || query,
+          subtitle: [Array.from(new Set(parts)).join(", ") || query, note].filter(Boolean).join(" · "),
           lat: Number(coords[1]),
           lon: Number(coords[0]),
-          note,
+          score: 0,
+          accuracy: { kind: "rough", label: "대략 · 도로/지번 추정" },
         };
       });
   } catch (error) {
@@ -453,26 +679,73 @@ export async function geocode(rawQuery) {
     return added;
   };
 
-  // ① 입력한 주소 그대로 — Nominatim
-  addAll(await searchNominatim(queries[0].query, queries[0].note));
+  const hasPrecise = () => results.some((item) => item.accuracy?.kind === "precise");
+  const isNoise = (item) => Number(item.score) > 0 && Number(item.score) < 70;
 
-  // ② 그래도 없으면 Photon (지명·POI·도로를 잘 찾음)
-  if (!results.length) {
-    for (const stage of queries.slice(0, 2)) {
-      addAll(await searchPhoton(stage.query, stage.note));
-      if (results.length) break;
+  // ① ArcGIS — 입력한 주소 그대로
+  addAll(await searchArcGIS(queries[0].query, queries[0].note));
+
+  // ② 정밀 결과가 없으면 층·호수 제거 / 번지 제거 검색어로 한 번 더
+  if (!hasPrecise()) {
+    for (const stage of queries.slice(1, 3)) {
+      await sleep(120);
+      addAll(await searchArcGIS(stage.query, stage.note));
+      if (hasPrecise()) break;
     }
   }
 
-  // ③ 단계적으로 단순화한 검색어로 Nominatim 재시도 (공용 서버 예절: 요청 사이 간격)
-  for (const stage of queries.slice(1)) {
-    if (results.length >= 5) break;
-    await sleep(450);
-    addAll(await searchNominatim(stage.query, stage.note));
-    if (results.length) break;
+  // ③ 정밀 결과가 없을 때 OpenStreetMap 보조 검색 (도로·동 단위 위치)
+  if (!hasPrecise()) {
+    // 입력한 도로명(예: 덕소로·삼청길)이 결과에 없으면 다른 곳일 수 있어 걸러냅니다.
+    const roadTokens = Array.from(
+      new Set((queries[0].query.match(/[가-힣A-Za-z0-9]+(?:로|길)\d*/g) || []).map((token) => token.replace(/\d+$/, "")))
+    );
+    const looksRelated = (item) =>
+      item.source !== "osm" ||
+      !roadTokens.length ||
+      roadTokens.some((token) => `${item.name} ${item.subtitle}`.includes(token));
+
+    addAll((await searchNominatim(queries[0].query, queries[0].note)).filter(looksRelated));
+    if (!results.some((item) => item.source === "osm")) {
+      for (const stage of queries.slice(0, 2)) {
+        addAll((await searchPhoton(stage.query, stage.note)).filter(looksRelated));
+        if (results.some((item) => item.source === "osm")) break;
+      }
+    }
+    // 도로명까지만 남긴 검색어로 한 번 더 (공용 서버 예절: 요청 사이 간격)
+    if (!results.some((item) => item.source === "osm")) {
+      for (const stage of queries.slice(1)) {
+        if (results.some((item) => item.source === "osm")) break;
+        await sleep(450);
+        addAll((await searchNominatim(stage.query, stage.note)).filter(looksRelated));
+      }
+    }
   }
 
-  return results.slice(0, 6);
+  // ④ 정밀 결과가 충분히 높은 점수로 있으면 점수 낮은 동·시 단위 잡음은 정리
+  const bestPreciseScore = results
+    .filter((item) => item.accuracy?.kind === "precise")
+    .reduce((max, item) => Math.max(max, Number(item.score) || 0), 0);
+
+  let final = results;
+  if (bestPreciseScore >= 90) {
+    final = results.filter((item) =>
+      item.accuracy?.kind === "precise" ? Number(item.score) >= 70 : Number(item.score) >= 90
+    );
+  }
+  final = final.filter((item) => !isNoise(item));
+
+  // 정확한 결과 → 확인 필요 → 대략 순으로 정렬 (같은 등급끼리는 원래 순서 유지)
+  const rank = { precise: 0, check: 1, rough: 2 };
+  final = final
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const diff = (rank[a.item.accuracy?.kind] ?? 2) - (rank[b.item.accuracy?.kind] ?? 2);
+      return diff !== 0 ? diff : a.index - b.index;
+    })
+    .map((entry) => entry.item);
+
+  return final.slice(0, 6);
 }
 
 function siteStatus(site, today) {

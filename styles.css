@@ -1966,6 +1966,96 @@ img.brand-mark--lg {
   margin-top: 2px;
 }
 
+.geocode-item__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.geocode-item__tags .badge {
+  margin-top: 0;
+}
+
+.badge--rough {
+  background: #fdf2e3;
+  color: #9a5b06;
+}
+
+.badge--check {
+  background: #e9f0fb;
+  color: #27539b;
+}
+
+.badge--coord {
+  background: #eef1f4;
+  color: var(--ink-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+
+.geo-hint {
+  margin: -2px 0 2px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.geo-hint--warn {
+  color: #9a5b06;
+}
+
+/* 주소 입력 버튼 줄(row) */
+.geo-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.geo-actions .btn {
+  width: 100%;
+}
+
+/* 도로명(다음 우편번호) 검색 — 모달 안에 그대로 삽입 */
+.postcode-wrap {
+  gap: 8px;
+}
+
+.postcode-wrap[hidden] {
+  display: none;
+}
+
+.postcode-wrap__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.postcode-embed {
+  position: relative;
+  width: 100%;
+  height: 420px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.postcode-embed iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+@media (max-width: 420px) {
+  .postcode-embed {
+    height: 380px;
+  }
+}
+
 /* ---------------- 칩 ---------------- */
 
 .chip-row {
