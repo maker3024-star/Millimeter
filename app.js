@@ -864,6 +864,11 @@ async function bootAfterLogin() {
     state.dataError = data.errorMessage(error);
   }
   renderShell();
+  // 관리자에게 승인 대기 건수를 한 번 더 알려 줍니다(탭 배지와 함께).
+  const pendingCount = state.pendingUsers?.length || 0;
+  if (isAdmin() && pendingCount > 0) {
+    toast(`가입 승인 대기 ${pendingCount}건이 있습니다. ‘팀원’ 탭에서 확인하세요.`);
+  }
 }
 
 function routeAfterAuth(user) {
