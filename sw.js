@@ -2,7 +2,7 @@
    - 같은 출처의 정적 파일만 캐시합니다. Firebase 통신(firestore 등)은 캐시하지 않습니다.
    - 네트워크 우선: 온라인일 때는 항상 최신 파일을 받고, 오프라인일 때만 캐시를 사용합니다. */
 
-const CACHE = "mm-attendance-v1";
+const CACHE = "mm-attendance-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -21,6 +21,9 @@ const ASSETS = [
   "./views/settle.js",
   "./views/profile.js",
   "./icons/icon-192.png",
+  "./icons/icon-512.png",
+  "./icons/icon-32.png",
+  "./icons/logo-mark.png",
 ];
 
 self.addEventListener("install", (event) => {

@@ -21,8 +21,12 @@ export const state = {
   authUser: null,
   profile: null,
   members: [],
+  allUsers: [],
+  pendingUsers: [],
+  blockedUsers: [],
   sites: [],
   tab: "attendance",
+  teamSegment: "members",
   month: calc.thisMonthKey(),
   dataError: "",
 };
@@ -62,8 +66,25 @@ function allowedTabIds() {
 
 export async function reloadMembers() {
   if (!isAdmin()) return state.members;
-  state.members = await data.listUsers();
+  const all = await data.listUsers();
+  state.allUsers = all;
+  state.members = all.filter((user) => user.status === "approved");
+  state.pendingUsers = all
+    .filter((user) => user.status === "pending")
+    .sort((a, b) => timeOf(a.createdAt) - timeOf(b.createdAt));
+  state.blockedUsers = all.filter(
+    (user) => user.status !== "approved" && user.status !== "pending"
+  );
+  updateNav();
   return state.members;
+}
+
+function timeOf(value) {
+  if (!value) return 0;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
 }
 
 export async function reloadSites() {
@@ -89,7 +110,10 @@ export function context() {
     reloadSites,
     reloadAll,
     go,
-    refresh: () => renderCurrentTab({ force: true }),
+    refresh: () => {
+      updateNav();
+      return renderCurrentTab({ force: true });
+    },
     setMonth: (month) => {
       state.month = month;
     },
@@ -115,7 +139,23 @@ function updateNav() {
     const active = btn.dataset.tab === state.tab;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-current", active ? "page" : "false");
+    if (btn.dataset.tab === "team") updatePendingBadge(btn);
   });
+}
+
+/** 팀원 탭에 승인 대기 건수 배지 */
+function updatePendingBadge(btn) {
+  const count = state.pendingUsers?.length || 0;
+  let badge = btn.querySelector(".tabbar__badge");
+  if (count > 0) {
+    if (!badge) {
+      badge = el("span", { class: "tabbar__badge", "aria-label": `가입 승인 대기 ${count}건` });
+      btn.append(badge);
+    }
+    badge.textContent = count > 9 ? "9+" : String(count);
+  } else if (badge) {
+    badge.remove();
+  }
 }
 
 async function renderCurrentTab({ force = false } = {}) {
@@ -169,7 +209,7 @@ function renderHeader() {
     el(
       "div",
       { class: "app-header__brand" },
-      el("span", { class: "brand-mark", html: brandMarkSvg() }),
+      brandMark(),
       el(
         "div",
         { class: "brand-text" },
@@ -210,8 +250,16 @@ function renderHeader() {
   );
 }
 
-function brandMarkSvg() {
-  return `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="9" width="28" height="14" rx="4" fill="currentColor"/><path d="M8 9v5M12 9v3M16 9v5M20 9v3M24 9v5" stroke="#eef1f4" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+/** 앱 로고 (millimeter 마크) — icons/logo-mark.png */
+function brandMark({ large = false } = {}) {
+  return el("img", {
+    class: large ? "brand-mark brand-mark--lg" : "brand-mark",
+    src: "./icons/logo-mark.png",
+    alt: "",
+    width: large ? "56" : "34",
+    height: large ? "56" : "34",
+    decoding: "async",
+  });
 }
 
 function renderTabbar() {
@@ -326,6 +374,11 @@ function renderLogin({ notice = "" } = {}) {
     el("button", { class: "btn btn--primary btn--lg", type: "submit" }, "로그인"),
     el(
       "button",
+      { class: "btn btn--soft", type: "button", onclick: () => renderSignup() },
+      "회원가입"
+    ),
+    el(
+      "button",
       {
         class: "btn btn--ghost",
         type: "button",
@@ -365,7 +418,7 @@ function renderLogin({ notice = "" } = {}) {
       el(
         "div",
         { class: "login-hero" },
-        el("span", { class: "brand-mark brand-mark--lg", html: brandMarkSvg() }),
+        brandMark({ large: true }),
         el("h1", { class: "login-title" }, "밀리미터 출석부"),
         el("p", { class: "login-sub" }, "목수팀 출퇴근 · 공수 기록")
       ),
@@ -373,7 +426,7 @@ function renderLogin({ notice = "" } = {}) {
       el(
         "p",
         { class: "login-help" },
-        "계정은 관리자가 등록합니다. 로그인이 안 되면 팀 관리자에게 문의하세요."
+        "회원가입 후 팀 관리자가 승인하면 사용할 수 있습니다. 로그인이 안 되면 팀 관리자에게 문의하세요."
       )
     )
   );
@@ -418,53 +471,387 @@ function openResetPassword() {
   });
 }
 
-/* ---------------- 프로필 없음 (첫 로그인) ---------------- */
+/* ---------------- 회원가입 ---------------- */
 
-function renderMissingProfile() {
+let profileWatcher = null;
+/** 가입 신청 처리 중인지 — 이때는 onAuth 콜백이 화면을 가로채지 않습니다. */
+let signingUp = false;
+
+function stopProfileWatcher() {
+  if (!profileWatcher) return;
+  try {
+    profileWatcher();
+  } catch (error) {
+    /* 이미 종료된 구독 */
+  }
+  profileWatcher = null;
+}
+
+/** 승인 대기 화면에서 본인 상태를 실시간으로 지켜봅니다. */
+function ensureProfileWatcher() {
+  const uid = state.authUser?.uid;
+  if (!uid || profileWatcher) return;
+  profileWatcher = data.watchProfile(uid, (profile) => {
+    if (!profile) return;
+    state.profile = profile;
+    if (profile.role === "admin" || profile.status === "approved") {
+      stopProfileWatcher();
+      toast("가입이 승인되었습니다. 지금부터 사용할 수 있습니다.");
+      bootAfterLogin();
+      return;
+    }
+    renderStatusGate(profile);
+  });
+}
+
+function formatWhen(value) {
+  const date =
+    value instanceof Date
+      ? value
+      : value && typeof value.toDate === "function"
+        ? value.toDate()
+        : value
+          ? new Date(value)
+          : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function renderSignup({ prefill = {}, notice = "" } = {}) {
   const app = appRoot();
-  const email = state.authUser?.email || "";
   const form = el(
     "form",
-    { class: "login-form" },
-    el("p", { class: "modal__text" }, "로그인은 되었지만 팀원 정보가 아직 없습니다. 이름을 입력하면 팀원으로 등록됩니다."),
+    { class: "login-form", autocomplete: "on" },
     el(
       "label",
       { class: "field" },
       el("span", { class: "field__label" }, "이름"),
-      el("input", { class: "field__input", type: "text", name: "name", placeholder: "예: 이성연", required: "required" })
+      el("input", {
+        class: "field__input",
+        type: "text",
+        name: "name",
+        autocomplete: "name",
+        placeholder: "예: 이호영",
+        value: prefill.name || "",
+        required: "required",
+      })
+    ),
+    el(
+      "label",
+      { class: "field" },
+      el("span", { class: "field__label" }, "이메일 (로그인 ID)"),
+      el("input", {
+        class: "field__input",
+        type: "email",
+        name: "email",
+        inputmode: "email",
+        autocomplete: "username",
+        placeholder: "name@example.com",
+        value: prefill.email || "",
+        required: "required",
+      })
+    ),
+    el(
+      "label",
+      { class: "field" },
+      el("span", { class: "field__label" }, "비밀번호 (6자 이상)"),
+      el("input", {
+        class: "field__input",
+        type: "password",
+        name: "password",
+        autocomplete: "new-password",
+        placeholder: "6자 이상",
+        required: "required",
+      })
+    ),
+    el(
+      "label",
+      { class: "field" },
+      el("span", { class: "field__label" }, "비밀번호 확인"),
+      el("input", {
+        class: "field__input",
+        type: "password",
+        name: "password2",
+        autocomplete: "new-password",
+        placeholder: "한 번 더 입력",
+        required: "required",
+      })
+    ),
+    el(
+      "label",
+      { class: "field" },
+      el("span", { class: "field__label" }, "연락처 (선택)"),
+      el("input", {
+        class: "field__input",
+        type: "tel",
+        name: "phone",
+        inputmode: "tel",
+        autocomplete: "tel",
+        placeholder: "010-0000-0000",
+        value: prefill.phone || "",
+      })
+    ),
+    el("p", { class: "form-error", role: "alert" }, notice),
+    el("button", { class: "btn btn--primary btn--lg", type: "submit" }, "가입 신청")
+  );
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const errorEl = form.querySelector(".form-error");
+    const submit = form.querySelector('button[type="submit"]');
+    const values = {
+      name: form.elements.name.value.trim(),
+      email: form.elements.email.value.trim(),
+      password: form.elements.password.value,
+      password2: form.elements.password2.value,
+      phone: form.elements.phone.value.trim(),
+    };
+    errorEl.textContent = "";
+    if (!values.name) {
+      errorEl.textContent = "이름을 입력해 주세요.";
+      return;
+    }
+    if (!values.email) {
+      errorEl.textContent = "이메일을 입력해 주세요.";
+      return;
+    }
+    if (values.password.length < 6) {
+      errorEl.textContent = "비밀번호는 6자 이상이어야 합니다.";
+      return;
+    }
+    if (values.password !== values.password2) {
+      errorEl.textContent = "비밀번호 확인이 일치하지 않습니다.";
+      return;
+    }
+    submit.disabled = true;
+    submit.textContent = "신청 중…";
+    signingUp = true;
+    try {
+      const { user, profile } = await data.signUp(values);
+      signingUp = false;
+      state.authUser = user;
+      state.profile = profile;
+      renderStatusGate(profile);
+    } catch (error) {
+      signingUp = false;
+      const current = data.authInstance()?.currentUser;
+      if (current) {
+        // 로그인 계정은 만들어졌는데 신청 문서 저장만 실패한 경우
+        state.authUser = current;
+        state.profile = null;
+        renderCompleteSignup({
+          prefill: values,
+          notice: `가입 신청을 마저 저장하지 못했습니다. ${data.errorMessage(error)}`,
+        });
+        return;
+      }
+      errorEl.textContent = data.errorMessage(error);
+      submit.disabled = false;
+      submit.textContent = "가입 신청";
+    }
+  });
+
+  app.replaceChildren(
+    el(
+      "div",
+      { class: "app app--center app--login" },
+      el(
+        "div",
+        { class: "login-hero" },
+        brandMark({ large: true }),
+        el("h1", { class: "login-title" }, "회원가입"),
+        el("p", { class: "login-sub" }, "관리자 승인 후 사용할 수 있습니다")
+      ),
+      el("div", { class: "card" }, form),
+      el(
+        "button",
+        { class: "btn btn--ghost", type: "button", onclick: () => renderLogin() },
+        "로그인으로 돌아가기"
+      )
+    )
+  );
+}
+
+/* ---------------- 로그인 계정만 있고 신청 문서가 없을 때 (가입 마무리) ---------------- */
+
+function renderCompleteSignup({ prefill = {}, notice = "" } = {}) {
+  const app = appRoot();
+  const email = state.authUser?.email || prefill.email || "";
+  const form = el(
+    "form",
+    { class: "login-form" },
+    el(
+      "p",
+      { class: "modal__text" },
+      "로그인은 되었지만 가입 신청 정보가 아직 저장되지 않았습니다. 이름을 확인해 주세요."
+    ),
+    el(
+      "label",
+      { class: "field" },
+      el("span", { class: "field__label" }, "이름"),
+      el("input", {
+        class: "field__input",
+        type: "text",
+        name: "name",
+        placeholder: "예: 이성연",
+        value: prefill.name || "",
+        required: "required",
+      })
+    ),
+    el(
+      "label",
+      { class: "field" },
+      el("span", { class: "field__label" }, "연락처 (선택)"),
+      el("input", {
+        class: "field__input",
+        type: "tel",
+        name: "phone",
+        inputmode: "tel",
+        placeholder: "010-0000-0000",
+        value: prefill.phone || "",
+      })
     ),
     el("p", { class: "muted small" }, `이메일: ${email}`),
-    el("p", { class: "form-error", role: "alert" }, ""),
-    el("button", { class: "btn btn--primary btn--lg", type: "submit" }, "등록하고 시작하기")
+    el("p", { class: "form-error", role: "alert" }, notice),
+    el("button", { class: "btn btn--primary btn--lg", type: "submit" }, "가입 신청 저장")
   );
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = form.elements.name.value.trim();
+    const phone = form.elements.phone.value.trim();
     if (!name) return;
     const submit = form.querySelector('button[type="submit"]');
     submit.disabled = true;
     try {
-      const profile = await data.createOwnProfile(state.authUser.uid, { name, email });
+      const profile = await data.createPendingProfile(state.authUser.uid, { name, email, phone });
       state.profile = profile;
-      await bootAfterLogin();
+      renderStatusGate(profile);
     } catch (error) {
       form.querySelector(".form-error").textContent = data.errorMessage(error);
       submit.disabled = false;
     }
   });
+
   app.replaceChildren(
     el(
       "div",
       { class: "app app--center app--login" },
-      el("div", { class: "login-hero" }, el("h1", { class: "login-title" }, "팀원 정보 등록")),
+      el("div", { class: "login-hero" }, el("h1", { class: "login-title" }, "가입 신청 마무리")),
       el("div", { class: "card" }, form),
       el(
         "button",
-        { class: "btn btn--ghost", type: "button", onclick: () => data.logout() },
+        {
+          class: "btn btn--ghost",
+          type: "button",
+          onclick: async () => {
+            stopProfileWatcher();
+            await data.logout();
+          },
+        },
         "다른 계정으로 로그인"
       )
     )
   );
+}
+
+/* ---------------- 승인 대기 / 거절 / 비활성 안내 화면 ---------------- */
+
+const GATE_COPY = {
+  pending: {
+    icon: "clock",
+    title: "가입 승인 대기 중",
+    text: "가입 신청이 접수되었습니다. 팀 관리자가 승인하면 바로 사용할 수 있습니다.",
+    hint: "승인되면 이 화면이 자동으로 넘어갑니다. 오래 기다리면 관리자에게 알려 주세요.",
+  },
+  rejected: {
+    icon: "warn",
+    title: "가입이 거절되었습니다",
+    text: "가입 신청이 승인되지 않았습니다.",
+    hint: "다시 사용하려면 팀 관리자에게 상태 변경을 요청해 주세요.",
+  },
+  inactive: {
+    icon: "warn",
+    title: "사용이 중지된 계정입니다",
+    text: "현재 이 계정으로는 출퇴근 기록을 사용할 수 없습니다.",
+    hint: "팀 관리자에게 문의해 주세요.",
+  },
+};
+
+function renderStatusGate(profile) {
+  state.profile = profile;
+  const app = appRoot();
+  const copy = GATE_COPY[profile.status] || GATE_COPY.pending;
+  const applied = formatWhen(profile.createdAt);
+
+  app.replaceChildren(
+    el(
+      "div",
+      { class: "app app--center app--login" },
+      el(
+        "div",
+        { class: "login-hero" },
+        brandMark({ large: true }),
+        el("h1", { class: "login-title" }, "밀리미터 출석부"),
+        el("p", { class: "login-sub" }, `${profile.name} · ${profile.email || state.authUser?.email || ""}`)
+      ),
+      el(
+        "div",
+        { class: "card status-gate" },
+        el("span", { class: `status-gate__icon status-gate__icon--${profile.status}`, html: icons[copy.icon] || icons.clock }),
+        el("h2", { class: "status-gate__title" }, copy.title),
+        el("p", { class: "status-gate__text" }, copy.text),
+        profile.statusNote ? el("p", { class: "status-gate__note" }, `사유: ${profile.statusNote}`) : null,
+        el("p", { class: "status-gate__hint" }, copy.hint),
+        applied ? el("p", { class: "muted small" }, `신청 시각 ${applied}`) : null,
+        el(
+          "div",
+          { class: "status-gate__actions" },
+          el("button", { class: "btn btn--soft", type: "button", onclick: checkMyStatus }, "상태 다시 확인"),
+          el(
+            "button",
+            {
+              class: "btn btn--ghost",
+              type: "button",
+              onclick: async () => {
+                stopProfileWatcher();
+                await data.logout();
+              },
+            },
+            "로그아웃"
+          )
+        )
+      ),
+      el("p", { class: "login-help" }, "문의: 팀 관리자")
+    )
+  );
+  ensureProfileWatcher();
+}
+
+async function checkMyStatus() {
+  const uid = state.authUser?.uid;
+  if (!uid) {
+    renderLogin();
+    return;
+  }
+  try {
+    const profile = await data.getUserProfile(uid);
+    if (!profile) {
+      renderCompleteSignup();
+      return;
+    }
+    state.profile = profile;
+    if (profile.role === "admin" || profile.status === "approved") {
+      stopProfileWatcher();
+      await bootAfterLogin();
+      return;
+    }
+    renderStatusGate(profile);
+    toast(profile.status === "pending" ? "아직 승인 대기 중입니다." : "상태가 바뀌지 않았습니다.");
+  } catch (error) {
+    toast(data.errorMessage(error), "error");
+  }
 }
 
 /* ---------------- 부트 ---------------- */
@@ -480,23 +867,36 @@ async function bootAfterLogin() {
 }
 
 function routeAfterAuth(user) {
+  const previousUid = state.authUser?.uid;
   state.authUser = user;
   if (!user) {
+    stopProfileWatcher();
     state.profile = null;
     state.members = [];
+    state.pendingUsers = [];
+    state.blockedUsers = [];
+    state.allUsers = [];
     state.sites = [];
     renderLogin();
     return;
   }
+  if (previousUid && previousUid !== user.uid) stopProfileWatcher();
+  // 회원가입 처리 중에는 가입 흐름이 화면을 넘깁니다.
+  if (signingUp) return;
   data
     .getUserProfile(user.uid)
     .then((profile) => {
       if (profile) {
         state.profile = profile;
-        bootAfterLogin();
-      } else {
-        renderMissingProfile();
+        if (profile.role === "admin" || profile.status === "approved") {
+          stopProfileWatcher();
+          bootAfterLogin();
+          return;
+        }
+        renderStatusGate(profile);
+        return;
       }
+      renderCompleteSignup();
     })
     .catch((error) => {
       console.error("[profile]", error);

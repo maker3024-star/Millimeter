@@ -183,9 +183,19 @@ code {
   height: 100%;
 }
 
+img.brand-mark {
+  border-radius: 9px;
+  object-fit: cover;
+  background: #0b0b0b;
+}
+
 .brand-mark--lg {
   width: 56px;
   height: 56px;
+}
+
+img.brand-mark--lg {
+  border-radius: 15px;
 }
 
 .brand-text {
@@ -1978,6 +1988,186 @@ code {
   background: var(--green);
   border-color: var(--green);
   color: #fff;
+}
+
+/* ---------------- 계정 상태 / 가입 승인 ---------------- */
+
+.tabbar__item {
+  position: relative;
+}
+
+.tabbar__badge {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  transform: translateX(3px);
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #e7ecf0;
+}
+
+.segmented__item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.segmented__item.is-active {
+  background: #fff;
+  color: var(--green);
+  box-shadow: var(--shadow-sm);
+}
+
+.segmented__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dfe5ea;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.segmented__count--alert {
+  background: var(--danger);
+  color: #fff;
+}
+
+.pill-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.approve-row {
+  display: flex;
+  gap: 8px;
+}
+
+.approve-row .btn {
+  flex: 1;
+}
+
+#status-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.status-switch {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #e7ecf0;
+}
+
+.status-switch__item {
+  min-height: 38px;
+  padding: 4px 2px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.status-switch__item.is-active {
+  background: var(--green);
+  color: #fff;
+}
+
+.status-gate {
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 22px 18px;
+}
+
+.status-gate__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.status-gate__icon--pending {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.status-gate__icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.status-gate__title {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.status-gate__text {
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+
+.status-gate__note {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+}
+
+.status-gate__hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.status-gate__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
 }
 
 /* ---------------- 접근성 ---------------- */
