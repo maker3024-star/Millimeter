@@ -329,8 +329,12 @@ img.brand-mark--lg {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
   padding: 6px 2px 0;
+}
+
+/* 제목 옆 버튼이 두 개인 화면(팀원 관리)은 좀은 폭에서 버튼을 아랫줄로 내립니다. */
+.section-head--stack {
+  flex-wrap: wrap;
 }
 
 .section-head__text {

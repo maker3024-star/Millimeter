@@ -121,7 +121,7 @@ export async function renderTeam(root, ctx) {
 
     const header = el(
       "div",
-      { class: "section-head" },
+      { class: "section-head section-head--stack" },
       el(
         "div",
         { class: "section-head__text" },
