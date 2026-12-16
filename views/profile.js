@@ -1,7 +1,7 @@
 /* =========================================================================
    화면: 내 정보 (본인)
    - 이름/권한/일당은 관리자만 수정 (읽기 전용)
-   - 연락처·비상연락처·계좌는 본인이 수정 가능
+   - 연락처·생년월일·지역·계좌는 본인이 수정 가능
    ========================================================================= */
 
 import * as data from "../lib/data.js";
@@ -27,7 +27,7 @@ export async function renderProfile(root, ctx) {
   const header = el(
     "div",
     { class: "section-head" },
-    el("div", {}, el("h2", { class: "screen-title" }, "내 정보"), el("p", { class: "screen-sub" }, "연락처와 계좌만 직접 수정할 수 있습니다.")),
+    el("div", {}, el("h2", { class: "screen-title" }, "내 정보"), el("p", { class: "screen-sub" }, "연락처·생년월일·지역·계좌를 직접 수정할 수 있습니다.")),
     ctx.isAdmin
       ? el("button", { class: "btn btn--soft btn--sm btn--inline", type: "button", onclick: () => ctx.go("team") }, "팀원 관리")
       : null
@@ -49,15 +49,19 @@ export async function renderProfile(root, ctx) {
 
   const form = el("form", { class: "card" });
   form.innerHTML = `
-    <h3 class="card__title">연락처 · 계좌</h3>
+    <h3 class="card__title">연락처 · 기본 정보 · 계좌</h3>
     <div class="field-grid">
       <label class="field">
         <span class="field__label">연락처</span>
         <input class="field__input" name="phone" type="tel" inputmode="tel" value="${esc(profile.phone)}" placeholder="010-0000-0000" />
       </label>
       <label class="field">
-        <span class="field__label">비상연락처</span>
-        <input class="field__input" name="emergencyContact" type="tel" inputmode="tel" value="${esc(profile.emergencyContact)}" placeholder="가족 연락처" />
+        <span class="field__label">생년월일</span>
+        <input class="field__input" name="birthDate" type="date" value="${esc(profile.birthDate)}" max="${calc.dayKey(new Date())}" />
+      </label>
+      <label class="field field--full">
+        <span class="field__label">지역</span>
+        <input class="field__input" name="region" type="text" value="${esc(profile.region)}" placeholder="예: 남양주 와부읍 / 서울 성북구" />
       </label>
       <label class="field">
         <span class="field__label">은행명</span>
@@ -80,7 +84,9 @@ export async function renderProfile(root, ctx) {
     const button = form.querySelector('button[type="submit"]');
     button.disabled = true;
     try {
-      await data.saveMyContact(profile.uid, ui.formValues(form));
+      const saved = await data.saveMyProfile(profile.uid, ui.formValues(form));
+      // 저장한 값을 바로 화면 상태에 반영합니다 — ‘팀원’ 탭을 열면 방금 고친 값이 그대로 보입니다.
+      ctx.patchProfile?.(saved);
       toast("내 정보를 저장했습니다.");
       ctx.refresh();
     } catch (error) {

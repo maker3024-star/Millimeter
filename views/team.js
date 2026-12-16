@@ -9,10 +9,44 @@
 import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
+import { SEED_MEMBERS_CSV } from "../firebase-config.js";
 
 const { el, esc, icons, toast } = ui;
 
-const IMPORT_HEADER = ["이름", "이메일", "권한", "일당", "연락처", "비상연락처", "은행명", "예금주", "계좌번호", "특이사항"];
+const IMPORT_HEADER = ["이름", "이메일", "권한", "일당", "연락처", "생년월일", "지역", "은행명", "예금주", "계좌번호", "특이사항"];
+const IMPORT_KEYS = ["name", "email", "role", "dailyWage", "phone", "birthDate", "region", "bankName", "accountHolder", "accountNumber", "notes"];
+
+/* 붙여넣기 표의 머리글 이름 → 저장 항목 (영문·축약·예전 이름도 받아 줍니다) */
+const HEADER_ALIASES = {
+  이름: "name",
+  성명: "name",
+  name: "name",
+  이메일: "email",
+  "이메일(로그인id)": "email",
+  email: "email",
+  권한: "role",
+  role: "role",
+  일당: "dailyWage",
+  "일당(원)": "dailyWage",
+  dailywage: "dailyWage",
+  연락처: "phone",
+  전화번호: "phone",
+  phone: "phone",
+  생년월일: "birthDate",
+  birthdate: "birthDate",
+  지역: "region",
+  region: "region",
+  은행명: "bankName",
+  은행: "bankName",
+  bankname: "bankName",
+  예금주: "accountHolder",
+  accountholder: "accountHolder",
+  계좌번호: "accountNumber",
+  accountnumber: "accountNumber",
+  특이사항: "notes",
+  메모: "notes",
+  notes: "notes",
+};
 
 const STATUS_PILL = {
   pending: { className: "pill--soon", label: "승인 대기" },
@@ -453,7 +487,8 @@ export async function renderTeam(root, ctx) {
         { class: "member-meta" },
         el("span", { class: "member-meta__wage" }, `일당 ${calc.fmtWon(member.dailyWage)}`),
         member.phone ? el("span", {}, member.phone) : null,
-        member.emergencyContact ? el("span", {}, `비상 ${member.emergencyContact}`) : null,
+        member.birthDate ? el("span", {}, `생년월일 ${member.birthDate}`) : null,
+        member.region ? el("span", {}, `지역 ${member.region}`) : null,
         accountLine(member)
       ),
       member.status === "rejected" && member.statusNote ? el("p", { class: "site-card__notes" }, `거절 사유: ${member.statusNote}`) : null,
@@ -517,8 +552,12 @@ export async function renderTeam(root, ctx) {
         <input class="field__input" name="phone" type="tel" inputmode="tel" value="${esc(member?.phone || "")}" placeholder="010-0000-0000" />
       </label>
       <label class="field">
-        <span class="field__label">비상연락처</span>
-        <input class="field__input" name="emergencyContact" type="tel" inputmode="tel" value="${esc(member?.emergencyContact || "")}" placeholder="가족 연락처" />
+        <span class="field__label">생년월일</span>
+        <input class="field__input" name="birthDate" type="date" value="${esc(member?.birthDate || "")}" />
+      </label>
+      <label class="field field--full">
+        <span class="field__label">지역</span>
+        <input class="field__input" name="region" type="text" value="${esc(member?.region || "")}" placeholder="예: 남양주 와부읍 / 서울 성북구" />
       </label>
       <label class="field">
         <span class="field__label">은행명</span>
@@ -668,7 +707,7 @@ export async function renderTeam(root, ctx) {
       </label>
       <label class="field field--full">
         <span class="field__label">명단 붙여넣기</span>
-        <textarea class="field__input field__input--area field__input--mono" name="bulk" rows="8" placeholder="이름,이메일,권한,일당,연락처,비상연락처,은행명,예금주,계좌번호,특이사항">${esc(SEED_MEMBERS_CSV)}</textarea>
+        <textarea class="field__input field__input--area field__input--mono" name="bulk" rows="8" placeholder="${IMPORT_HEADER.join(",")}">${esc(SEED_MEMBERS_CSV)}</textarea>
       </label>
       <label class="field">
         <span class="field__label">공통 초기 비밀번호 (6자 이상)</span>
@@ -853,7 +892,8 @@ export async function renderTeam(root, ctx) {
         m.role,
         m.dailyWage,
         m.phone,
-        m.emergencyContact,
+        m.birthDate,
+        m.region,
         m.bankName,
         m.accountHolder,
         m.accountNumber,
@@ -871,23 +911,37 @@ export async function renderTeam(root, ctx) {
 function parseBulk(text) {
   const table = ui.parseDelimited(text);
   if (!table.length) return [];
-  const header = table[0].map((cell) => cell.replace(/\s/g, ""));
-  const hasHeader = header.some((cell) => ["이름", "성명", "name"].includes(cell));
+  const header = table[0].map((cell) => cell.replace(/\s/g, "").toLowerCase());
+  const mapped = header.map((cell) => HEADER_ALIASES[cell] || "");
+  const hasHeader = mapped.includes("name");
   const rows = hasHeader ? table.slice(1) : table;
+  // 머리글이 있으면 이름으로 찾아 쓰고(열 순서·예전 열이 섞여도 안전), 없으면 정해진 순서로 읽습니다.
+  const keys = hasHeader ? mapped : IMPORT_KEYS;
   return rows
     .map((cells) => {
-      const [name, email, role, dailyWage, phone, emergencyContact, bankName, accountHolder, accountNumber, notes] = cells;
+      const row = {
+        name: "",
+        email: "",
+        role: "member",
+        dailyWage: 300000,
+        phone: "",
+        birthDate: "",
+        region: "",
+        bankName: "",
+        accountHolder: "",
+        accountNumber: "",
+        notes: "",
+      };
+      cells.forEach((cell, index) => {
+        const key = keys[index];
+        if (!key || !(key in row)) return;
+        row[key] = (cell || "").trim();
+      });
       return {
-        name: (name || "").trim(),
-        email: (email || "").trim(),
-        role: /admin|관리자/i.test(role || "") ? "admin" : "member",
-        dailyWage: Number(String(dailyWage || "").replace(/[,\s원]/g, "")) || 300000,
-        phone: (phone || "").trim(),
-        emergencyContact: (emergencyContact || "").trim(),
-        bankName: (bankName || "").trim(),
-        accountHolder: (accountHolder || "").trim(),
-        accountNumber: (accountNumber || "").trim(),
-        notes: (notes || "").trim(),
+        ...row,
+        role: /admin|관리자/i.test(row.role || "") ? "admin" : "member",
+        dailyWage: Number(String(row.dailyWage || "").replace(/[,\s원]/g, "")) || 300000,
+        birthDate: data.normalizeBirthDate(row.birthDate),
       };
     })
     .filter((row) => row.name);

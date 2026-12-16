@@ -96,19 +96,44 @@ export async function reloadAll() {
   await Promise.all([reloadMembers().catch(() => {}), reloadSites().catch(() => {})]);
 }
 
+/**
+ * ‘내 정보’에서 저장한 값을 화면 상태에 바로 반영합니다.
+ * 같은 사람의 팀원 카드(승인·대기·비활성 목록 포함)도 함께 맞춰서,
+ * 탭을 옮겼을 때 다시 불러오기를 기다리지 않고 고친 값이 보이게 합니다.
+ */
+export function patchProfile(patch = {}) {
+  if (!state.profile) return;
+  state.profile = { ...state.profile, ...patch };
+  const uid = state.profile.uid;
+  const lists = [state.members, state.allUsers, state.pendingUsers, state.blockedUsers];
+  for (const list of lists) {
+    for (const item of list || []) {
+      if (item && item.uid === uid) Object.assign(item, patch);
+    }
+  }
+}
+
 export function context() {
   return {
     state,
     data,
     calc,
     ui,
-    profile: state.profile,
+    /* 화면이 다시 불러온 목록을 바로 쓰도록 상태를 그때그때 읽습니다(복사본을 넘기지 않음). */
+    get profile() {
+      return state.profile;
+    },
+    get members() {
+      return state.members;
+    },
+    get sites() {
+      return state.sites;
+    },
     isAdmin: isAdmin(),
-    members: state.members,
-    sites: state.sites,
     reloadMembers,
     reloadSites,
     reloadAll,
+    patchProfile,
     go,
     refresh: () => {
       updateNav();
@@ -170,7 +195,10 @@ async function renderCurrentTab({ force = false } = {}) {
   root.dataset.token = String(token);
   const view = VIEWS[state.tab] || renderAttendance;
   try {
-    await view(root, { ...context(), force });
+    // 펼쳐 담으면 getter 가 그 순간 값으로 굳어, 화면이 다시 불러온 목록을 놓칩니다.
+    const ctx = context();
+    ctx.force = force;
+    await view(root, ctx);
   } catch (error) {
     if (token !== renderToken) return;
     console.error(`[view:${state.tab}]`, error);
