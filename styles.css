@@ -864,6 +864,47 @@ img.brand-mark--lg {
   padding: 9px 11px;
 }
 
+/* 현장 등록/수정 폼 — 팀장 줄과 근무자 배정 사이 여백 */
+.site-form__crew {
+  margin-top: 8px;
+}
+
+.site-card__people {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* 팀장 줄 — 근무자 줄 위에 오는 현장 책임자 */
+.site-card__leader {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.site-card__leader-label {
+  flex: none;
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--green);
+  background: var(--green-soft);
+  border-radius: 7px;
+  padding: 2px 7px;
+}
+
+.site-card__leader-name {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.site-card__leader-name--none {
+  font-weight: 600;
+  color: var(--muted);
+}
+
 .site-card__crew {
   font-size: 12.5px;
   color: var(--muted);

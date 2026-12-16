@@ -23,8 +23,10 @@ export async function renderSites(root, ctx) {
   }
   if (!alive()) return;
 
-  const sites = ctx.sites;
-  const members = ctx.members;
+  /* ctx는 호출 시점의 state를 담고 있어서, 다시 불러온 뒤에는 state에서 최신 값을 읽습니다.
+     (예전에는 새로 등록한 현장이 탭을 옮겨야 보였습니다.) */
+  const sites = ctx.state?.sites || ctx.sites;
+  const members = ctx.state?.members || ctx.members;
   const today = calc.dayKey(new Date());
 
   const header = el(
@@ -71,7 +73,21 @@ export async function renderSites(root, ctx) {
         el("span", {}, sitePeriod(site))
       ),
       site.notes ? el("p", { class: "site-card__notes" }, site.notes) : null,
-      el("p", { class: "site-card__crew" }, assignedNames.length ? `근무자: ${assignedNames.join(", ")}` : "근무자: 전체 (배정 없음)"),
+      el(
+        "div",
+        { class: "site-card__people" },
+        el(
+          "p",
+          { class: "site-card__leader" },
+          el("span", { class: "site-card__leader-label" }, "팀장"),
+          el(
+            "span",
+            { class: site.leaderName ? "site-card__leader-name" : "site-card__leader-name site-card__leader-name--none" },
+            site.leaderName || "미지정"
+          )
+        ),
+        el("p", { class: "site-card__crew" }, assignedNames.length ? `근무자: ${assignedNames.join(", ")}` : "근무자: 전체 (배정 없음)")
+      ),
       el(
         "div",
         { class: "site-card__actions" },
@@ -99,6 +115,21 @@ export async function renderSites(root, ctx) {
 
   function openSiteForm(site) {
     const isEdit = Boolean(site);
+
+    /* 팀장 후보: 글 올리는 사람(현재 로그인 사용자) + 승인된 팀원 (+ 예전 현장의 팀장) */
+    const leaderCandidates = [];
+    const addLeaderCandidate = (person) => {
+      if (!person?.uid) return;
+      if (leaderCandidates.some((item) => item.uid === person.uid)) return;
+      leaderCandidates.push({ uid: person.uid, name: person.name || person.email || "이름 없음" });
+    };
+    addLeaderCandidate(ctx.profile);
+    members.forEach(addLeaderCandidate);
+    if (site?.leaderUid && !leaderCandidates.some((item) => item.uid === site.leaderUid)) {
+      leaderCandidates.push({ uid: site.leaderUid, name: site.leaderName || "(팀장)" });
+    }
+    const leaderValue = isEdit ? site?.leaderUid || "" : ctx.profile?.uid || "";
+
     const body = el("div", {});
     body.innerHTML = `
       <div class="field-grid">
@@ -152,8 +183,16 @@ export async function renderSites(root, ctx) {
           <span class="field__label">현장 특이사항</span>
           <textarea class="field__input field__input--area" name="notes" rows="3" placeholder="예: 주차 불가, 자재 하차는 후문">${esc(site?.notes || "")}</textarea>
         </label>
+        <label class="field field--full">
+          <span class="field__label">팀장</span>
+          <select class="field__input" name="leaderUid">
+            <option value="">미지정</option>
+            ${leaderCandidates.map((person) => `<option value="${esc(person.uid)}" data-name="${esc(person.name)}" ${person.uid === leaderValue ? "selected" : ""}>${esc(person.name)}</option>`).join("")}
+          </select>
+          <p class="muted small">${isEdit ? "이 현장의 팀장입니다. 바꾸면 현장 카드에 바로 반영됩니다." : "현장을 올린 사람이 자동으로 팀장이 됩니다. 필요하면 다른 팀원으로 바꿀 수 있습니다."}</p>
+        </label>
       </div>
-      <div class="field field--full">
+      <div class="field field--full site-form__crew">
         <span class="field__label">근무자 배정</span>
         <div class="check-grid">
           ${members.length ? members.map((m) => `
@@ -365,6 +404,15 @@ export async function renderSites(root, ctx) {
           kind: "primary",
           onClick: async (api) => {
             const values = ui.formValues(api.body);
+            const leaderSelect = api.body.querySelector('[name="leaderUid"]');
+            const leaderOption = leaderSelect?.selectedOptions?.[0] || null;
+            let leaderUid = values.leaderUid || "";
+            let leaderName = leaderUid ? leaderOption?.dataset?.name || leaderOption?.textContent?.trim() || "" : "";
+            /* 새 현장은 팀장을 따로 고르지 않아도 글 올린 사람이 팀장이 됩니다. */
+            if (!leaderUid && !isEdit && ctx.profile?.uid) {
+              leaderUid = ctx.profile.uid;
+              leaderName = ctx.profile.name || ctx.profile.email || "관리자";
+            }
             const payload = {
               ...values,
               lat: values.lat === "" ? null : Number(values.lat),
@@ -372,6 +420,8 @@ export async function renderSites(root, ctx) {
               radius: Number(values.radius) || 200,
               active: values.active !== false,
               memberUids: values.memberUids || [],
+              leaderUid,
+              leaderName,
             };
             if (!payload.name) {
               toast("현장명을 입력해 주세요.", "error");
