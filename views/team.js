@@ -79,8 +79,7 @@ async function copyText(text) {
 async function shareInviteLink() {
   const url = inviteUrl();
   const text = `[밀리미터 출석부] 팀원으로 가입해 주세요 → ${url}`;
-  // 공유 시트를 못 쓰는 기기에서도 바로 붙여넣을 수 있게 먼저 복사해 둡니다.
-  const copied = await copyText(url);
+  // 공유 시트는 탭한 직후에 바로 열어야 합니다(중간에 기다리는 동작을 넣지 않음).
   if (navigator.share) {
     try {
       await navigator.share({ title: "밀리미터 출석부 팀원 초대", text });
@@ -88,9 +87,10 @@ async function shareInviteLink() {
     } catch (error) {
       // 사용자가 공유 시트를 닫은 경우는 그대로 끝냅니다.
       if (error?.name === "AbortError") return;
+      // 공유 시트를 열지 못한 기기에서만 복사로 대신합니다.
     }
   }
-  if (copied) toast("링크를 복사했어요.");
+  if (await copyText(url)) toast("링크를 복사했어요.");
   else toast(`링크를 복사하지 못했습니다. 주소를 길게 눌러 복사해 주세요: ${url}`, "error");
 }
 
