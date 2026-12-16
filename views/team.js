@@ -40,6 +40,60 @@ const when = (value) => {
   return date ? `${calc.koDate(date)} ${calc.timeHM(date)}` : "-";
 };
 
+/* ---------------- 팀원 초대 링크 공유 ---------------- */
+
+/** 초대 링크 — 열면 회원가입 화면이 바로 뜨는 주소 (?join=1) */
+export function inviteUrl() {
+  const url = new URL(location.href);
+  url.hash = "";
+  url.search = "";
+  url.searchParams.set("join", "1");
+  return url.toString();
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (error) {
+    /* 아래 예전 방식으로 다시 시도합니다. */
+  }
+  try {
+    const area = el("textarea", { readonly: "readonly", "aria-hidden": "true" });
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch (error) {
+    return false;
+  }
+}
+
+/** 공유 시트(안드로이드 크롬·iOS)가 있으면 띄우고, 없으면 링크를 복사해 알려 줍니다. */
+async function shareInviteLink() {
+  const url = inviteUrl();
+  const text = `[밀리미터 출석부] 팀원으로 가입해 주세요 → ${url}`;
+  // 공유 시트를 못 쓰는 기기에서도 바로 붙여넣을 수 있게 먼저 복사해 둡니다.
+  const copied = await copyText(url);
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "밀리미터 출석부 팀원 초대", text });
+      return;
+    } catch (error) {
+      // 사용자가 공유 시트를 닫은 경우는 그대로 끝냅니다.
+      if (error?.name === "AbortError") return;
+    }
+  }
+  if (copied) toast("링크를 복사했어요.");
+  else toast(`링크를 복사하지 못했습니다. 주소를 길게 눌러 복사해 주세요: ${url}`, "error");
+}
+
 export async function renderTeam(root, ctx) {
   const token = root.dataset.token;
   const alive = () => root.dataset.token === token && document.body.contains(root);
@@ -70,15 +124,30 @@ export async function renderTeam(root, ctx) {
       { class: "section-head" },
       el(
         "div",
-        {},
+        { class: "section-head__text" },
         el("h2", { class: "screen-title" }, "팀원 관리"),
         el("p", { class: "screen-sub" }, `팀원 ${members.length}명 · 승인 대기 ${pending.length}건`)
       ),
       el(
-        "button",
-        { class: "btn btn--primary btn--sm btn--inline", type: "button", onclick: () => openMemberForm(null) },
-        el("span", { class: "btn__icon", html: icons.plus }),
-        "팀원 추가"
+        "div",
+        { class: "section-head__actions" },
+        el(
+          "button",
+          {
+            class: "btn btn--soft btn--sm btn--inline",
+            type: "button",
+            title: "팀원 초대 링크를 카카오톡·문자로 보냅니다",
+            onclick: () => shareInviteLink(),
+          },
+          el("span", { class: "btn__icon", html: icons.share }),
+          "링크 공유하기"
+        ),
+        el(
+          "button",
+          { class: "btn btn--primary btn--sm btn--inline", type: "button", onclick: () => openMemberForm(null) },
+          el("span", { class: "btn__icon", html: icons.plus }),
+          "팀원 추가"
+        )
       )
     );
 
@@ -294,6 +363,11 @@ export async function renderTeam(root, ctx) {
         "p",
         { class: "footnote" },
         "팀원이 로그인하려면 이메일 계정(비밀번호)이 함께 있어야 합니다. 계정 상태는 ‘수정’에서 언제든 다시 바꿀 수 있습니다."
+      ),
+      el(
+        "p",
+        { class: "footnote" },
+        "‘링크 공유하기’로 보낸 주소를 열면 회원가입 화면이 바로 뜹니다. 가입 신청이 오면 ‘가입 승인’에서 승인해 주세요."
       )
     );
     return wrap;

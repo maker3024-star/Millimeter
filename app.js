@@ -190,6 +190,28 @@ async function renderCurrentTab({ force = false } = {}) {
   }
 }
 
+/* ---------------- 초대 링크 (?join=1) ---------------- */
+
+/**
+ * 팀원 초대 링크로 들어왔는지 — 로그인 전이면 회원가입 화면을 바로 열고,
+ * 주소창에서는 ?join=1 을 지워서 새로고침해도 다시 가로채지 않게 합니다.
+ */
+let joinInvitePending = new URLSearchParams(location.search).get("join") === "1";
+
+function clearJoinParam() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("join")) return;
+  url.searchParams.delete("join");
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function consumeJoinInvite() {
+  const invited = joinInvitePending;
+  joinInvitePending = false;
+  clearJoinParam();
+  return invited;
+}
+
 /* ---------------- 셸 ---------------- */
 
 function appRoot() {
@@ -882,9 +904,13 @@ function routeAfterAuth(user) {
     state.blockedUsers = [];
     state.allUsers = [];
     state.sites = [];
-    renderLogin();
+    // 팀원 초대 링크(?join=1)로 들어왔으면 로그인 대신 회원가입 화면을 보여 줍니다.
+    if (consumeJoinInvite()) renderSignup();
+    else renderLogin();
     return;
   }
+  // 이미 로그인된 상태로 초대 링크를 열었다면 주소만 정리합니다.
+  if (joinInvitePending) consumeJoinInvite();
   if (previousUid && previousUid !== user.uid) stopProfileWatcher();
   // 회원가입 처리 중에는 가입 흐름이 화면을 넘깁니다.
   if (signingUp) return;
