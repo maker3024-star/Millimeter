@@ -210,7 +210,7 @@ export async function renderAttendance(root, ctx) {
     outBtn.addEventListener("click", () => handleCheckOut({ ctx, record: todayRecord, button: outBtn }));
     buttonCard.append(outBtn, moveBtn);
   } else {
-    const goRecords = el("button", { class: "btn btn--soft btn--lg", type: "button" }, "내 기록 · 달력 보기");
+    const goRecords = el("button", { class: "btn btn--soft btn--lg", type: "button" }, "일정 · 달력 보기");
     goRecords.addEventListener("click", () => ctx.go("records"));
     buttonCard.append(goRecords);
   }

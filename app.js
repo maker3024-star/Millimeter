@@ -42,7 +42,7 @@ const VIEWS = {
 
 const TABS = [
   { id: "attendance", label: "출퇴근", icon: "clock", roles: ["admin", "member"] },
-  { id: "records", label: "내 기록", icon: "calendar", roles: ["admin", "member"] },
+  { id: "records", label: "일정", icon: "calendar", roles: ["admin", "member"] },
   { id: "sites", label: "현장", icon: "pin", roles: ["admin"] },
   { id: "team", label: "팀원", icon: "users", roles: ["admin"] },
   { id: "settle", label: "정산", icon: "wallet", roles: ["admin"] },

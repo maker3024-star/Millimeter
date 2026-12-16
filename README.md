@@ -10,7 +10,7 @@
 
 - `index.html` — 앱 셸
 - `app.js` — 로그인 · 화면 전환
-- `views/` — 출퇴근, 내 기록, 현장, 팀원, 정산, 내 정보 화면
+- `views/` — 출퇴근, 일정(월별 달력), 현장, 팀원, 정산, 내 정보 화면
 - `lib/` — Firebase 연동, 공수 계산, 공통 UI
 - `firebase-config.js` — Firebase 웹 클라이언트 설정 (공개되어도 되는 값)
 - `manifest.webmanifest`, `sw.js` — 홈 화면 추가 · 오프라인 캐시

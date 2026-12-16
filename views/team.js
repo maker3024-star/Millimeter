@@ -94,6 +94,53 @@ async function shareInviteLink() {
   else toast(`링크를 복사하지 못했습니다. 주소를 길게 눌러 복사해 주세요: ${url}`, "error");
 }
 
+/* ---------------- 계좌번호 복사 ---------------- */
+
+/** 계좌번호만 복사합니다(은행 앱에 그대로 붙여넣을 수 있게). */
+async function copyAccountNumber(member) {
+  const value = String(member.accountNumber || "").trim();
+  if (!value) {
+    toast("계좌번호가 등록되어 있지 않습니다.", "error");
+    return;
+  }
+  if (await copyText(value)) toast("계좌번호를 복사했어요.");
+  else toast(`계좌번호를 복사하지 못했습니다. 길게 눌러 복사해 주세요: ${value}`, "error");
+}
+
+/** 계좌 정보 한 줄 + ‘복사’ 버튼 (계좌번호가 있을 때만) */
+function accountLine(member) {
+  if (!member.bankName && !member.accountNumber) return null;
+  return el(
+    "span",
+    { class: "member-meta__account" },
+    el(
+      "span",
+      { class: "member-meta__account-text" },
+      `${member.bankName ? `${member.bankName} ` : ""}${member.accountNumber || "계좌번호 미등록"}`,
+      member.accountHolder ? el("span", { class: "member-meta__holder" }, ` (${member.accountHolder})`) : null
+    ),
+    member.accountNumber
+      ? el(
+          "button",
+          {
+            class: "copy-btn",
+            type: "button",
+            title: "계좌번호를 복사합니다",
+            "aria-label": `${member.name} 계좌번호 복사`,
+            onclick: (event) => {
+              // 카드 전체 클릭(수정 시트 등)으로 번지지 않게 막습니다.
+              event.stopPropagation();
+              event.preventDefault();
+              copyAccountNumber(member);
+            },
+          },
+          el("span", { class: "copy-btn__icon", html: icons.copy }),
+          "복사"
+        )
+      : null
+  );
+}
+
 export async function renderTeam(root, ctx) {
   const token = root.dataset.token;
   const alive = () => root.dataset.token === token && document.body.contains(root);
@@ -407,13 +454,7 @@ export async function renderTeam(root, ctx) {
         el("span", { class: "member-meta__wage" }, `일당 ${calc.fmtWon(member.dailyWage)}`),
         member.phone ? el("span", {}, member.phone) : null,
         member.emergencyContact ? el("span", {}, `비상 ${member.emergencyContact}`) : null,
-        member.bankName || member.accountNumber
-          ? el(
-              "span",
-              { class: "member-meta__account" },
-              `${member.bankName} ${member.accountNumber}${member.accountHolder ? ` (${member.accountHolder})` : ""}`
-            )
-          : null
+        accountLine(member)
       ),
       member.status === "rejected" && member.statusNote ? el("p", { class: "site-card__notes" }, `거절 사유: ${member.statusNote}`) : null,
       member.notes ? el("p", { class: "site-card__notes" }, member.notes) : null,
