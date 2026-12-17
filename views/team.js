@@ -4,6 +4,7 @@
    - 상단 세그먼트: [팀원 N] [가입 승인 M] — 대기 건수는 배지로 표시
    - 가입 승인: 승인(일당 입력, 기본 300,000원) / 거절(사유 기록)
    - 계정 상태(승인·대기·비활성·거절)는 팀원 상세 시트에서 언제든 다시 변경
+   - 일당은 관리자만 봅니다. (카드·수정 시트·가입 승인·일괄 등록·CSV 어디에도 비관리자에게는 그리지 않음)
    ========================================================================= */
 
 import * as data from "../lib/data.js";
@@ -178,6 +179,11 @@ function accountLine(member) {
 export async function renderTeam(root, ctx) {
   const token = root.dataset.token;
   const alive = () => root.dataset.token === token && document.body.contains(root);
+  /*
+   * 일당은 관리자만 보고 고칠 수 있습니다.
+   * (팀원이 이 화면을 열게 되더라도 카드·수정 시트·일괄 등록·CSV 어디에도 일당을 그리지 않습니다.)
+   */
+  const seesWage = () => ctx.profile?.role === "admin" || ctx.isAdmin === true;
 
   root.replaceChildren(ui.loadingBlock("팀원 목록을 불러오는 중…"));
   try {
@@ -207,7 +213,11 @@ export async function renderTeam(root, ctx) {
         "div",
         { class: "section-head__text" },
         el("h2", { class: "screen-title" }, "팀원 관리"),
-        el("p", { class: "screen-sub" }, `팀원 ${members.length}명 · 승인 대기 ${pending.length}건`)
+        el(
+          "p",
+          { class: "screen-sub" },
+          seesWage() ? `팀원 ${members.length}명 · 승인 대기 ${pending.length}건` : `팀원 ${members.length}명`
+        )
       ),
       el(
         "div",
@@ -223,24 +233,29 @@ export async function renderTeam(root, ctx) {
           el("span", { class: "btn__icon", html: icons.share }),
           "링크 공유하기"
         ),
-        el(
-          "button",
-          { class: "btn btn--primary btn--sm btn--inline", type: "button", onclick: () => openMemberForm(null) },
-          el("span", { class: "btn__icon", html: icons.plus }),
-          "팀원 추가"
-        )
+        seesWage()
+          ? el(
+              "button",
+              { class: "btn btn--primary btn--sm btn--inline", type: "button", onclick: () => openMemberForm(null) },
+              el("span", { class: "btn__icon", html: icons.plus }),
+              "팀원 추가"
+            )
+          : null
       )
     );
 
-    const segments = el(
-      "div",
-      { class: "segmented", role: "tablist", "aria-label": "팀원 / 가입 승인" },
-      segmentButton("members", `팀원 ${members.length}`, 0),
-      segmentButton("requests", "가입 승인", pending.length)
-    );
+    const segments = seesWage()
+      ? el(
+          "div",
+          { class: "segmented", role: "tablist", "aria-label": "팀원 / 가입 승인" },
+          segmentButton("members", `팀원 ${members.length}`, 0),
+          segmentButton("requests", "가입 승인", pending.length)
+        )
+      : null;
 
-    const content = current === "requests" ? requestsView(pending) : membersView(members, blocked);
-    root.replaceChildren(header, segments, content);
+    const content = seesWage() && current === "requests" ? requestsView(pending) : membersView(members, blocked);
+    // replaceChildren 는 null 을 글자로 그리므로 빈 항목은 걸러 냅니다.
+    root.replaceChildren(...[header, segments, content].filter(Boolean));
   }
 
   function segmentButton(id, label, count) {
@@ -319,10 +334,14 @@ export async function renderTeam(root, ctx) {
     const body = el("div", { class: "field-grid" });
     body.innerHTML = `
       <p class="modal__text field--full">${esc(user.name)} (${esc(user.email || "이메일 없음")}) 님의 가입을 승인합니다.</p>
-      <label class="field field--full">
-        <span class="field__label">일당 (원)</span>
-        <input class="field__input" name="dailyWage" type="number" inputmode="numeric" step="10000" min="0" value="${Number(user.dailyWage) || 300000}" />
-      </label>
+      ${
+        seesWage()
+          ? `<label class="field field--full">
+              <span class="field__label">일당 (원)</span>
+              <input class="field__input" name="dailyWage" type="number" inputmode="numeric" step="10000" min="0" value="${Number(user.dailyWage) || 300000}" />
+             </label>`
+          : ""
+      }
       <p class="muted small field--full">승인하면 바로 팀원으로 등록되어 출퇴근·정산에 반영됩니다. 승인 후에도 상태를 다시 바꿀 수 있습니다.</p>
     `;
     ui.openModal({
@@ -336,7 +355,7 @@ export async function renderTeam(root, ctx) {
           kind: "primary",
           onClick: async (api) => {
             const values = ui.formValues(api.body);
-            const wage = ui.num(values.dailyWage, 300000);
+            const wage = seesWage() ? ui.num(values.dailyWage, 300000) : 300000;
             if (!wage || wage <= 0) {
               toast("일당을 확인해 주세요.", "error");
               return false;
@@ -403,14 +422,16 @@ export async function renderTeam(root, ctx) {
   function membersView(members, blocked) {
     const wrap = el("div", { class: "stack" });
 
-    wrap.append(
-      el(
-        "div",
-        { class: "tool-row" },
-        el("button", { class: "btn btn--soft btn--sm", type: "button", onclick: openBulkImport }, "일괄 등록 (붙여넣기)"),
-        el("button", { class: "btn btn--ghost btn--sm", type: "button", onclick: exportMembers }, "CSV 내려받기")
-      )
-    );
+    if (seesWage()) {
+      wrap.append(
+        el(
+          "div",
+          { class: "tool-row" },
+          el("button", { class: "btn btn--soft btn--sm", type: "button", onclick: openBulkImport }, "일괄 등록 (붙여넣기)"),
+          el("button", { class: "btn btn--ghost btn--sm", type: "button", onclick: exportMembers }, "CSV 내려받기")
+        )
+      );
+    }
 
     if (!members.length) {
       wrap.append(
@@ -440,16 +461,26 @@ export async function renderTeam(root, ctx) {
     }
 
     wrap.append(
-      el(
-        "p",
-        { class: "footnote" },
-        "팀원이 로그인하려면 이메일 계정(비밀번호)이 함께 있어야 합니다. 계정 상태는 ‘수정’에서 언제든 다시 바꿀 수 있습니다."
-      ),
-      el(
-        "p",
-        { class: "footnote" },
-        "‘링크 공유하기’로 보낸 주소를 열면 회원가입 화면이 바로 뜹니다. 가입 신청이 오면 ‘가입 승인’에서 승인해 주세요."
-      )
+      ...[
+        seesWage()
+          ? el(
+              "p",
+              { class: "footnote" },
+              "팀원이 로그인하려면 이메일 계정(비밀번호)이 함께 있어야 합니다. 계정 상태는 ‘수정’에서 언제든 다시 바꿀 수 있습니다."
+            )
+          : el(
+              "p",
+              { class: "footnote" },
+              "연락처·계좌는 ‘복사’로 바로 쓸 수 있습니다. 내 정보는 ‘내 정보’에서 직접 고칠 수 있습니다."
+            ),
+        seesWage()
+          ? el(
+              "p",
+              { class: "footnote" },
+              "‘링크 공유하기’로 보낸 주소를 열면 회원가입 화면이 바로 뜹니다. 가입 신청이 오면 ‘가입 승인’에서 승인해 주세요."
+            )
+          : null,
+      ].filter(Boolean)
     );
     return wrap;
   }
@@ -485,7 +516,7 @@ export async function renderTeam(root, ctx) {
       el(
         "div",
         { class: "member-meta" },
-        el("span", { class: "member-meta__wage" }, `일당 ${calc.fmtWon(member.dailyWage)}`),
+        seesWage() ? el("span", { class: "member-meta__wage" }, `일당 ${calc.fmtWon(member.dailyWage)}`) : null,
         member.phone ? el("span", {}, member.phone) : null,
         member.birthDate ? el("span", {}, `생년월일 ${member.birthDate}`) : null,
         member.region ? el("span", {}, `지역 ${member.region}`) : null,
@@ -493,15 +524,17 @@ export async function renderTeam(root, ctx) {
       ),
       member.status === "rejected" && member.statusNote ? el("p", { class: "site-card__notes" }, `거절 사유: ${member.statusNote}`) : null,
       member.notes ? el("p", { class: "site-card__notes" }, member.notes) : null,
-      el(
-        "div",
-        { class: "member-card__actions" },
-        el("button", { class: "text-btn", type: "button", onclick: () => openMemberForm(member) }, "수정"),
-        el("button", { class: "text-btn", type: "button", onclick: () => sendReset(member) }, "비밀번호 재설정"),
-        !isMe
-          ? el("button", { class: "text-btn text-btn--danger", type: "button", onclick: () => removeMember(member) }, "삭제")
-          : null
-      )
+      seesWage()
+        ? el(
+            "div",
+            { class: "member-card__actions" },
+            el("button", { class: "text-btn", type: "button", onclick: () => openMemberForm(member) }, "수정"),
+            el("button", { class: "text-btn", type: "button", onclick: () => sendReset(member) }, "비밀번호 재설정"),
+            !isMe
+              ? el("button", { class: "text-btn text-btn--danger", type: "button", onclick: () => removeMember(member) }, "삭제")
+              : null
+          )
+        : null
     );
   }
 
@@ -512,6 +545,12 @@ export async function renderTeam(root, ctx) {
     const canChangeStatus = isEdit && member.role !== "admin";
     const originalStatus = member?.status || "approved";
     let nextStatus = originalStatus;
+    // 일당 입력칸은 관리자에게만 보입니다. (팀원이 열어도 일당은 보이지 않고, 저장할 때도 기존 값이 지워지지 않음)
+    const wageField = seesWage()
+      ? '<label class="field">\n        <span class="field__label">일당 (원)</span>\n        <input class="field__input" name="dailyWage" type="number" step="10000" min="0" value="' +
+        (member?.dailyWage ?? 300000) +
+        '" />\n      </label>'
+      : "";
 
     const body = el("div", { class: "field-grid" });
     body.innerHTML = `
@@ -543,10 +582,7 @@ export async function renderTeam(root, ctx) {
           <option value="admin" ${member?.role === "admin" ? "selected" : ""}>관리자</option>
         </select>
       </label>
-      <label class="field">
-        <span class="field__label">일당 (원)</span>
-        <input class="field__input" name="dailyWage" type="number" step="10000" min="0" value="${member?.dailyWage ?? 300000}" />
-      </label>
+      ${wageField}
       <label class="field">
         <span class="field__label">연락처</span>
         <input class="field__input" name="phone" type="tel" inputmode="tel" value="${esc(member?.phone || "")}" placeholder="010-0000-0000" />
@@ -622,7 +658,11 @@ export async function renderTeam(root, ctx) {
 
     ui.openModal({
       title: isEdit ? "팀원 수정" : "팀원 추가",
-      subtitle: isEdit ? "일당·개인정보·권한·계정 상태를 수정합니다." : "로그인 계정을 함께 만들 수 있습니다.",
+      subtitle: isEdit
+        ? seesWage()
+          ? "일당·개인정보·권한·계정 상태를 수정합니다."
+          : "개인정보·계정 상태를 확인합니다."
+        : "로그인 계정을 함께 만들 수 있습니다.",
       size: "wide",
       body,
       actions: [
@@ -655,6 +695,8 @@ export async function renderTeam(root, ctx) {
                 await data.saveMember(
                   {
                     ...values,
+                    /* 일당칸이 없는 화면에서는 기존 일당을 그대로 넘겨, 저장할 때 300,000원으로 되돌아가지 않게 합니다. */
+                    ...(seesWage() ? {} : { dailyWage: member.dailyWage }),
                     status: canChangeStatus ? nextStatus : originalStatus,
                     updatedBy: ctx.profile.name,
                   },
@@ -741,7 +783,7 @@ export async function renderTeam(root, ctx) {
               el("strong", {}, row.name || "(이름 없음)"),
               el("span", { class: "muted small" }, row.email || "이메일 없음"),
               el("span", { class: "badge" }, row.role === "admin" ? "관리자" : "팀원"),
-              el("span", { class: "muted small" }, calc.fmtWon(row.dailyWage))
+              seesWage() ? el("span", { class: "muted small" }, calc.fmtWon(row.dailyWage)) : null
             )
           ),
           rows.length > 12 ? el("p", { class: "muted small" }, `외 ${rows.length - 12}명`) : null
@@ -885,21 +927,13 @@ export async function renderTeam(root, ctx) {
 
   function exportMembers() {
     const rows = [
-      [...IMPORT_HEADER, "상태"],
-      ...(ctx.state.allUsers || []).map((m) => [
-        m.name,
-        m.email,
-        m.role,
-        m.dailyWage,
-        m.phone,
-        m.birthDate,
-        m.region,
-        m.bankName,
-        m.accountHolder,
-        m.accountNumber,
-        m.notes,
-        STATUS_PILL[m.status]?.label || m.status,
-      ]),
+      seesWage() ? [...IMPORT_HEADER, "상태"] : [...IMPORT_HEADER.filter((head) => head !== "일당"), "상태"],
+      ...(ctx.state.allUsers || []).map((m) => {
+        const line = [m.name, m.email, m.role, m.dailyWage, m.phone, m.birthDate, m.region, m.bankName, m.accountHolder, m.accountNumber, m.notes];
+        /* 일당은 관리자만 내려받습니다. */
+        if (!seesWage()) line.splice(3, 1);
+        return [...line, STATUS_PILL[m.status]?.label || m.status];
+      }),
     ];
     ui.downloadText("팀원명단.csv", ui.toCsv(rows));
     toast("CSV 파일을 내려받았습니다.");
