@@ -1753,16 +1753,24 @@ img.brand-mark--lg {
 /* '선택 기간 기록' 머리 — 오른쪽에 기간·N일·N명 요약 */
 .site-detail__range-head {
   align-items: baseline;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.site-detail__range-head .card__title {
+  white-space: nowrap;
 }
 
 .range-head-sum {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 11.5px;
   font-weight: 650;
   color: var(--green-500);
   text-align: right;
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
+  word-break: keep-all;
 }
 
 .range-edit-hint {
