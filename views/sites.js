@@ -29,6 +29,9 @@ export async function renderSites(root, ctx) {
   const members = ctx.state?.members || ctx.members;
   const today = calc.dayKey(new Date());
 
+  /* 계정 문서의 leaderSiteIds(현장 팀장의 출퇴근 기록 목록 조회 규칙용)를 현장의 팀장과 맞춥니다. */
+  data.repairLeaderSiteIds(sites).catch(() => {});
+
   const header = el(
     "div",
     { class: "section-head" },
@@ -438,6 +441,8 @@ export async function renderSites(root, ctx) {
             try {
               await data.saveSite(payload, site?.id);
               toast(isEdit ? "현장을 수정했습니다." : "현장을 등록했습니다.");
+              const fresh = await ctx.reloadSites().catch(() => null);
+              await data.repairLeaderSiteIds(fresh || sites).catch(() => {});
               ctx.refresh();
             } catch (error) {
               toast(data.errorMessage(error), "error");
@@ -460,6 +465,8 @@ export async function renderSites(root, ctx) {
     try {
       await data.deleteSite(site.id);
       toast("현장을 삭제했습니다.");
+      const fresh = await ctx.reloadSites().catch(() => null);
+      await data.repairLeaderSiteIds(fresh || sites).catch(() => {});
       ctx.refresh();
     } catch (error) {
       toast(data.errorMessage(error), "error");

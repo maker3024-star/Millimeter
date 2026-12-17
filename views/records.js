@@ -8,6 +8,8 @@ import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
 import { renderTimelineCard } from "./attendance.js";
+import { openRecordEditor } from "./record-edit.js";
+import { canEditRecord, ledSites } from "../lib/permissions.js";
 
 const { el, icons, toast } = ui;
 const DOW_LABEL = ["일", "월", "화", "수", "목", "금", "토"];
@@ -26,24 +28,48 @@ const fmtMinutes = (minutes) => {
 export async function renderRecords(root, ctx) {
   const token = root.dataset.token;
   const alive = () => root.dataset.token === token && document.body.contains(root);
-  const teamView = Boolean(ctx.isAdmin);
 
   root.replaceChildren(ui.loadingBlock("일정을 불러오는 중…"));
 
+  /* 현장 팀장(일반 팀원 포함)은 자신이 팀장인 현장의 기록도 함께 보고 고칠 수 있습니다. */
+  if (!(ctx.sites || []).length) await ctx.reloadSites().catch(() => {});
+  if (!alive()) return;
+  const led = ledSites(ctx);
+  const isSiteLeaderView = !ctx.isAdmin && led.length > 0;
+  const teamView = Boolean(ctx.isAdmin) || isSiteLeaderView;
+
   let month = ctx.state.month || calc.thisMonthKey();
-  let monthRecords = []; // 이 달 기록 (관리자: 팀 전체)
+  let monthRecords = []; // 이 달 기록 (관리자: 팀 전체 / 현장 팀장: 내 기록 + 내가 팀장인 현장 기록)
   let selectedDate = "";
   let loadError = "";
 
   const cache = new Map(); // 'YYYY-MM' → 기록 배열
   let myAll = null; // 팀원: 본인 전체 기록(한 번만 읽음)
+  let leaderAll = null; // 현장 팀장: 내가 팀장인 현장 전체 기록(한 번만 읽음)
+  let leaderLoadError = "";
 
-  /** 해당 월 기록 불러오기 — 관리자는 전체, 팀원은 본인 것만 */
+  /** 해당 월 기록 불러오기 — 관리자는 전체, 팀원은 본인 것, 현장 팀장은 본인 + 자기 현장 기록 */
   async function loadMonth(monthKey) {
     if (cache.has(monthKey)) return cache.get(monthKey);
     let list;
-    if (teamView) {
+    if (ctx.isAdmin) {
       list = await data.listMonthRecords(monthKey);
+    } else if (isSiteLeaderView) {
+      if (!myAll) myAll = await data.listMyRecords(ctx.profile.uid);
+      if (!leaderAll) {
+        try {
+          leaderAll = await data.listLeaderRecords(led.map((site) => site.id));
+          leaderLoadError = "";
+        } catch (error) {
+          leaderAll = [];
+          leaderLoadError = data.errorMessage(error);
+        }
+      }
+      const byId = new Map();
+      for (const record of [...myAll, ...leaderAll]) {
+        if (record.id) byId.set(record.id, record);
+      }
+      list = [...byId.values()];
     } else {
       if (!myAll) myAll = await data.listMyRecords(ctx.profile.uid);
       list = myAll.filter((record) => (record.date || "").startsWith(monthKey));
@@ -64,6 +90,9 @@ export async function renderRecords(root, ctx) {
     loadError = data.errorMessage(error);
   }
   if (!alive()) return;
+  if (leaderLoadError) {
+    loadError = `${leaderLoadError} — 내가 팀장인 현장 기록을 불러오지 못해 내 기록만 보입니다.`;
+  }
 
   selectedDate = defaultDate(monthRecords, month);
 
@@ -78,7 +107,9 @@ export async function renderRecords(root, ctx) {
         "p",
         { class: "screen-sub" },
         teamView
-          ? `팀 전체 일정 · ${ctx.profile.name} 관리자`
+          ? ctx.isAdmin
+            ? `팀 전체 일정 · ${ctx.profile.name} 관리자`
+            : `${ctx.profile.name} 현장 팀장 · 팀장 현장 ${led.length}곳`
           : `${ctx.profile.name} · 일당 ${calc.fmtWon(ctx.profile.dailyWage)}`
       )
     ),
@@ -383,6 +414,9 @@ export async function renderRecords(root, ctx) {
       el(
         "div",
         { class: "day-item__actions" },
+        canEditRecord(ctx, record)
+          ? el("button", { class: "text-btn text-btn--edit", type: "button", onclick: () => openEditRecord(record) }, "기록 수정")
+          : null,
         el("button", { class: "text-btn", type: "button", onclick: () => openRecordDetail(record) }, "동선 · 자세히")
       )
     );
@@ -450,7 +484,37 @@ export async function renderRecords(root, ctx) {
       title: `${name} · ${record.siteName || "현장 미지정"}`,
       subtitle: dateLabel(record.date || selectedDate),
       body,
-      actions: [{ label: "닫기", kind: "ghost" }],
+      actions: [
+        ...(canEditRecord(ctx, record)
+          ? [{ label: "기록 수정", kind: "primary", onClick: (api) => { api.close(); openEditRecord(record); } }]
+          : []),
+        { label: "닫기", kind: "ghost" },
+      ],
+    });
+  }
+
+  /* 현장 팀장만: 기록 수정 시트 (저장 후 이 달 기록을 다시 불러와 달력·내역을 갱신) */
+  function openEditRecord(record) {
+    if (!canEditRecord(ctx, record)) {
+      toast("이 현장의 팀장만 기록을 수정할 수 있습니다.", "error");
+      return;
+    }
+    openRecordEditor({
+      ctx,
+      record,
+      onSaved: async () => {
+        cache.clear();
+        myAll = null;
+        leaderAll = null;
+        try {
+          monthRecords = await loadMonth(month);
+          loadError = "";
+        } catch (error) {
+          loadError = data.errorMessage(error);
+        }
+        if (!alive()) return;
+        drawAll();
+      },
     });
   }
 

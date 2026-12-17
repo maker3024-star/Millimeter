@@ -9,6 +9,8 @@
 import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
+import { openRecordEditor } from "./record-edit.js";
+import { canEditRecord, findSite } from "../lib/permissions.js";
 
 const { el, esc, icons, toast } = ui;
 const DEFAULT_WAGE = 300000;
@@ -19,8 +21,14 @@ export async function renderSettle(root, ctx) {
   const alive = () => root.dataset.token === token && document.body.contains(root);
   /* 일당과 일당으로 계산한 금액(예상 급여)은 관리자만 봅니다. */
   const seesWage = () => ctx.profile?.role === "admin" || ctx.isAdmin === true;
-  /* 기록 수정·저장 권한은 지금처럼 관리자만입니다(서버 규칙과 같은 기준). */
-  const canEdit = () => ctx.profile?.role === "admin";
+  /* 기록 수정·저장 권한: 관리자 역할이 아니라 ‘그 기록이 속한 현장의 팀장’만 (서버 규칙과 같은 기준).
+     관리자라도 그 현장의 팀장이 아니면 수정할 수 없고, 일반 팀원이라도 그 현장 팀장이면 수정할 수 있습니다. */
+  const canEdit = (record) => canEditRecord(ctx, record);
+  const leaderTextOf = (siteId) => {
+    const site = findSite(ctx.sites, siteId);
+    if (!site || !site.leaderUid) return "미지정";
+    return site.leaderName || "지정됨";
+  };
 
   root.replaceChildren(ui.loadingBlock("정산 자료를 불러오는 중…"));
 
@@ -385,7 +393,9 @@ export async function renderSettle(root, ctx) {
   /** 기록 목록에는 그날 들어간 사람 이름만 보여 줍니다(시각·공수·메모는 이 목록에서 뺐습니다). */
   function dayName(record) {
     const name = memberNameOf(record);
-    if (!canEdit()) return el("span", { class: "dayname dayname--static" }, name);
+    if (!canEdit(record)) {
+      return el("span", { class: "dayname dayname--static", title: "이 현장의 팀장만 기록을 수정할 수 있습니다." }, name);
+    }
     return el(
       "button",
       {
@@ -594,6 +604,11 @@ export async function renderSettle(root, ctx) {
           seesWage()
             ? el("span", { class: "site-detail__chip site-detail__chip--pay" }, `예상 ${calc.fmtWon(summary.pay)}`)
             : null
+        ),
+        el(
+          "p",
+          { class: "muted small site-detail__leader" },
+          `팀장 ${leaderTextOf(openSiteKey)} · 기록 수정은 이 현장의 팀장만 할 수 있습니다.`
         )
       ),
       el(
@@ -685,9 +700,9 @@ export async function renderSettle(root, ctx) {
         ? el(
             "p",
             { class: "muted small range-edit-hint" },
-            canEdit()
-              ? "달력 날짜를 누르면 그날만, 이름을 누르면 그 기록을 고칠 수 있습니다."
-              : "달력 날짜를 누르면 그날 기록만 보입니다."
+            canEdit(list[0])
+              ? "달력 날짜를 누르면 그날만, 이름을 누르면 그 기록을 고칠 수 있습니다. (기록 수정은 이 현장 팀장만)"
+              : `달력 날짜를 누르면 그날 기록만 보입니다. 기록 수정은 이 현장의 팀장만 할 수 있습니다. (현재 팀장: ${leaderTextOf(openSiteKey)})`
           )
         : null
     );
@@ -982,32 +997,42 @@ export async function renderSettle(root, ctx) {
         ? el(
             "div",
             { class: "record-list" },
-            filtered.map((record) =>
-              el(
+            filtered.map((record) => {
+              const inner = [
+                el(
+                  "div",
+                  { class: "record-row__date" },
+                  el("strong", {}, `${Number((record.date || "").slice(8, 10)) || "-"}일`),
+                  el("span", {}, memberName(record))
+                ),
+                el(
+                  "div",
+                  { class: "record-row__main" },
+                  el("span", { class: "record-row__site" }, record.siteName || "현장 미지정"),
+                  el("span", { class: "record-row__time" }, `${calc.timeHM(record.checkIn)} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`)
+                ),
+                el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`)
+              ];
+              const editable = canEdit(record);
+              return el(
                 "div",
                 { class: "record-row record-row--admin" },
-                el(
-                  "button",
-                  { class: "record-row__tap", type: "button", onclick: () => openEditRecord(record) },
-                  el(
-                    "div",
-                    { class: "record-row__date" },
-                    el("strong", {}, `${Number((record.date || "").slice(8, 10)) || "-"}일`),
-                    el("span", {}, memberName(record))
-                  ),
-                  el(
-                    "div",
-                    { class: "record-row__main" },
-                    el("span", { class: "record-row__site" }, record.siteName || "현장 미지정"),
-                    el("span", { class: "record-row__time" }, `${calc.timeHM(record.checkIn)} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`)
-                  ),
-                  el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`)
-                ),
+                editable
+                  ? el(
+                      "button",
+                      { class: "record-row__tap", type: "button", onclick: () => openEditRecord(record) },
+                      ...inner
+                    )
+                  : el(
+                      "div",
+                      { class: "record-row__tap record-row__tap--readonly", title: "이 현장의 팀장만 기록을 수정할 수 있습니다.", onclick: () => openEditRecord(record) },
+                      ...inner
+                    ),
                 seesWage()
-                  ? el("span", { class: "record-row__lock", title: "수정/삭제", onclick: () => openRecordMenu(record) }, "⋯")
+                  ? el("span", { class: "record-row__lock", title: "기록 관리", onclick: () => openRecordMenu(record) }, "⋯")
                   : null
-              )
-            )
+              );
+            })
           )
         : ui.emptyBlock(icons.calendar, "이 달 기록이 없습니다")
     );
@@ -1032,13 +1057,21 @@ export async function renderSettle(root, ctx) {
   /* ---------------- 기록 수정 ---------------- */
 
   function openRecordMenu(record) {
+    const editable = canEdit(record);
+    const leaderLabel = leaderTextOf(record.siteId);
     ui.openModal({
       title: "기록 관리",
       subtitle: `${calc.koDate(record.checkIn)} · ${record.siteName || "현장 미지정"}`,
-      body: el("p", { class: "modal__text" }, "이 기록을 수정하거나 삭제할 수 있습니다."),
+      body: el(
+        "p",
+        { class: "modal__text" },
+        editable
+          ? "이 기록을 수정하거나 삭제할 수 있습니다."
+          : `기록 수정은 이 현장의 팀장만 할 수 있습니다. (현재 팀장: ${leaderLabel})${seesWage() ? " 관리자는 삭제만 할 수 있습니다." : ""}`
+      ),
       actions: [
         { label: "닫기", kind: "ghost" },
-        { label: "수정", kind: "primary", onClick: (api) => { api.close(); openEditRecord(record); } },
+        ...(editable ? [{ label: "수정", kind: "primary", onClick: (api) => { api.close(); openEditRecord(record); } }] : []),
         {
           label: "삭제",
           kind: "danger",
@@ -1065,98 +1098,20 @@ export async function renderSettle(root, ctx) {
   }
 
   function openEditRecord(record) {
-    const body = el("div", {});
-    body.innerHTML = `
-      <div class="field-grid">
-        <label class="field">
-          <span class="field__label">날짜</span>
-          <input class="field__input" name="date" type="date" value="${record.date || calc.dayKey(record.checkIn)}" />
-        </label>
-        <label class="field">
-          <span class="field__label">출근 시각</span>
-          <input class="field__input" name="checkIn" type="time" value="${record.checkIn ? calc.timeHM(record.checkIn) : ""}" />
-        </label>
-        <label class="field">
-          <span class="field__label">퇴근 시각</span>
-          <input class="field__input" name="checkOut" type="time" value="${record.checkOut ? calc.timeHM(record.checkOut) : ""}" />
-        </label>
-        <label class="field">
-          <span class="field__label">현장</span>
-          <select class="field__input" name="siteId">
-            <option value="">현장 미지정</option>
-            ${ctx.sites
-              .map((site) => `<option value="${esc(site.id)}" ${record.siteId === site.id ? "selected" : ""}>${esc(site.name)}</option>`)
-              .join("")}
-          </select>
-        </label>
-        <label class="field field--full">
-          <span class="field__label">메모</span>
-          <textarea class="field__input field__input--area" name="memo" rows="2">${esc(record.memo || "")}</textarea>
-        </label>
-      </div>
-      <div class="preview-box" id="edit-preview"></div>
-      <p class="muted small">퇴근 시각이 출근 시각보다 빠르면 다음 날로 처리합니다(철야). 수정 이력이 기록에 남습니다.</p>
-    `;
-
-    const updatePreview = () => {
-      const values = ui.formValues(body);
-      const times = computeTimes(values.date, values.checkIn, values.checkOut);
-      const preview = body.querySelector("#edit-preview");
-      if (!times.checkIn) {
-        preview.textContent = "출근 시각을 입력하면 공수가 계산됩니다.";
-        return;
-      }
-      const split = times.checkOut ? calc.splitWork(times.checkIn, times.checkOut) : { gongsu: 0 };
-      preview.innerHTML = `<div><span>공수</span><strong>${calc.fmtGongsu(split.gongsu)}</strong></div>
-        <div><span>근무 시간</span><strong>${times.checkOut ? calc.fmtElapsed(times.checkIn, times.checkOut) : "-"}</strong></div>
-        ${times.overnight ? '<p class="muted small">퇴근이 다음 날로 처리되었습니다.</p>' : ""}`;
-    };
-    body.querySelectorAll("input, select, textarea").forEach((field) => field.addEventListener("change", updatePreview));
-    updatePreview();
-
-    ui.openModal({
-      title: "출퇴근 기록 수정",
-      subtitle: "관리자 수정 — 수정 이력이 남습니다.",
-      size: "wide",
-      body,
-      actions: [
-        { label: "취소", kind: "ghost" },
-        {
-          label: "저장",
-          kind: "primary",
-          onClick: async (api) => {
-            const values = ui.formValues(api.body);
-            const times = computeTimes(values.date, values.checkIn, values.checkOut);
-            if (!times.checkIn) {
-              toast("출근 시각을 입력해 주세요.", "error");
-              return false;
-            }
-            const site = ctx.sites.find((s) => s.id === values.siteId) || null;
-            try {
-              await data.updateRecord(
-                record,
-                {
-                  checkIn: times.checkIn,
-                  checkOut: times.checkOut,
-                  date: values.date,
-                  siteId: values.siteId || "",
-                  siteName: site?.name || "",
-                  memo: values.memo,
-                },
-                ctx.profile.name
-              );
-              toast("기록을 수정했습니다.");
-              if (openSiteKey && (values.siteId || "_none") !== openSiteKey) {
-                toast("현장이 바뀌어 이 현장 목록에서는 빠졌습니다.");
-              }
-              await refreshRecords();
-            } catch (error) {
-              toast(data.errorMessage(error), "error");
-              return false;
-            }
-          },
-        },
-      ],
+    /* 핸들러 차단: 그 현장의 팀장이 아니면 시트를 열지 않고 안내합니다. */
+    if (!canEdit(record)) {
+      toast(`이 현장의 팀장만 기록을 수정할 수 있습니다. (현재 팀장: ${leaderTextOf(record.siteId)})`, "error");
+      return;
+    }
+    openRecordEditor({
+      ctx,
+      record,
+      onSaved: async ({ siteId }) => {
+        if (openSiteKey && (siteId || "_none") !== openSiteKey) {
+          toast("현장이 바뀌어 이 현장 목록에서는 빠졌습니다.");
+        }
+        await refreshRecords();
+      },
     });
   }
 

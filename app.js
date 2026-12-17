@@ -938,6 +938,8 @@ async function bootAfterLogin() {
   }
   renderShell();
   scheduleProximityCheck(1200);
+  /* 현장 팀장이 자기 현장 기록을 조회할 수 있게, 계정 문서의 leaderSiteIds 를 현장 문서와 맞춰 둡니다(관리자만). */
+  if (isAdmin()) data.repairLeaderSiteIds(state.sites).catch(() => {});
   // 관리자에게 승인 대기 건수를 한 번 더 알려 줍니다(탭 배지와 함께).
   const pendingCount = state.pendingUsers?.length || 0;
   if (isAdmin() && pendingCount > 0) {
