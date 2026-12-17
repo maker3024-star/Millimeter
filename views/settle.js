@@ -3,6 +3,7 @@
    - 팀원별 월 공수/예상 급여
    - 출퇴근 기록 수정(시각·현장·메모) + 수정 로그
    - 누락 기록 추가, CSV 내려받기
+   - 일당(과 일당으로 계산한 예상 급여)은 관리자만 봅니다.
    ========================================================================= */
 
 import * as data from "../lib/data.js";
@@ -15,6 +16,8 @@ const DEFAULT_WAGE = 300000;
 export async function renderSettle(root, ctx) {
   const token = root.dataset.token;
   const alive = () => root.dataset.token === token && document.body.contains(root);
+  /* 일당과 일당으로 계산한 금액(예상 급여)은 관리자만 봅니다. */
+  const seesWage = () => ctx.profile?.role === "admin" || ctx.isAdmin === true;
 
   root.replaceChildren(ui.loadingBlock("정산 자료를 불러오는 중…"));
 
@@ -35,13 +38,20 @@ export async function renderSettle(root, ctx) {
   const header = el(
     "div",
     { class: "section-head" },
-    el("div", {}, el("h2", { class: "screen-title" }, "정산 · 기록 관리"), el("p", { class: "screen-sub" }, "월별 공수와 예상 급여")),
     el(
-      "button",
-      { class: "btn btn--soft btn--sm btn--inline", type: "button", onclick: () => openAddRecord() },
-      el("span", { class: "btn__icon", html: icons.plus }),
-      "기록 추가"
-    )
+      "div",
+      {},
+      el("h2", { class: "screen-title" }, "정산 · 기록 관리"),
+      el("p", { class: "screen-sub" }, seesWage() ? "월별 공수와 예상 급여" : "월별 공수")
+    ),
+    seesWage()
+      ? el(
+          "button",
+          { class: "btn btn--soft btn--sm btn--inline", type: "button", onclick: () => openAddRecord() },
+          el("span", { class: "btn__icon", html: icons.plus }),
+          "기록 추가"
+        )
+      : null
   );
 
   const monthBar = el(
@@ -138,17 +148,19 @@ export async function renderSettle(root, ctx) {
           el("span", { class: "summary-grid__label" }, "연인원"),
           el("div", { class: "summary-grid__value" }, el("strong", {}, String(totalDays)), el("span", { class: "unit" }, "일"))
         ),
-        el(
-          "div",
-          { class: "summary-grid__item summary-grid__item--pay" },
-          el("span", { class: "summary-grid__label" }, "예상 급여 합계"),
-          el(
-            "div",
-            { class: "summary-grid__value" },
-            el("strong", {}, totalPay.toLocaleString("ko-KR")),
-            el("span", { class: "unit" }, "원")
-          )
-        )
+        seesWage()
+          ? el(
+              "div",
+              { class: "summary-grid__item summary-grid__item--pay" },
+              el("span", { class: "summary-grid__label" }, "예상 급여 합계"),
+              el(
+                "div",
+                { class: "summary-grid__value" },
+                el("strong", {}, totalPay.toLocaleString("ko-KR")),
+                el("span", { class: "unit" }, "원")
+              )
+            )
+          : null
       )
     );
 
@@ -160,7 +172,7 @@ export async function renderSettle(root, ctx) {
         "div",
         { class: "card__head" },
         el("h3", { class: "card__title" }, "팀원별 정산"),
-        el("button", { class: "text-btn", type: "button", onclick: exportSettlement }, "CSV")
+        seesWage() ? el("button", { class: "text-btn", type: "button", onclick: exportSettlement }, "CSV") : null
       ),
       rows.length
         ? el(
@@ -189,9 +201,11 @@ export async function renderSettle(root, ctx) {
                   { class: "settle-row__figures" },
                   el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(row.totalGongsu)}공수`),
                   el("span", { class: "settle-row__days" }, `${row.days}일`),
-                  el("strong", { class: "settle-row__pay" }, calc.fmtWon(row.pay))
+                  seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(row.pay)) : null
                 ),
-                el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(row.member.dailyWage || DEFAULT_WAGE)}`)
+                seesWage()
+                  ? el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(row.member.dailyWage || DEFAULT_WAGE)}`)
+                  : null
               )
             ),
             el("p", { class: "muted small" }, "팀원을 누르면 아래 기록 목록이 그 팀원만 표시됩니다."),
@@ -236,7 +250,9 @@ export async function renderSettle(root, ctx) {
                   ),
                   el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`)
                 ),
-                el("span", { class: "record-row__lock", title: "수정/삭제", onclick: () => openRecordMenu(record) }, "⋯")
+                seesWage()
+                  ? el("span", { class: "record-row__lock", title: "수정/삭제", onclick: () => openRecordMenu(record) }, "⋯")
+                  : null
               )
             )
           )
@@ -492,17 +508,23 @@ export async function renderSettle(root, ctx) {
   }
 
   function exportSettlement() {
-    const rows = [["이름", "권한", "출근일수", "총공수", "일당", "예상급여", "비고"]];
+    const wageColumns = seesWage();
+    const rows = [
+      wageColumns
+        ? ["이름", "권한", "출근일수", "총공수", "일당", "예상급여", "비고"]
+        : ["이름", "권한", "출근일수", "총공수", "비고"],
+    ];
     for (const row of memberRows()) {
-      rows.push([
+      const line = [
         row.member.name,
         row.member.role === "admin" ? "관리자" : "팀원",
         row.days,
         calc.fmtGongsu(row.totalGongsu),
-        row.member.dailyWage || DEFAULT_WAGE,
-        row.pay,
-        row.orphan ? "팀원 목록에 없는 기록" : "",
-      ]);
+      ];
+      /* 일당·예상급여는 관리자만 내려받습니다. */
+      if (wageColumns) line.push(row.member.dailyWage || DEFAULT_WAGE, row.pay);
+      line.push(row.orphan ? "팀원 목록에 없는 기록" : "");
+      rows.push(line);
     }
     rows.push([]);
     rows.push(["상세 기록"]);
