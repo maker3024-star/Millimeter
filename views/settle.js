@@ -18,6 +18,8 @@ export async function renderSettle(root, ctx) {
   const alive = () => root.dataset.token === token && document.body.contains(root);
   /* 일당과 일당으로 계산한 금액(예상 급여)은 관리자만 봅니다. */
   const seesWage = () => ctx.profile?.role === "admin" || ctx.isAdmin === true;
+  /* 기록 수정·저장 권한은 지금처럼 관리자만입니다(서버 규칙과 같은 기준). */
+  const canEdit = () => ctx.profile?.role === "admin";
 
   root.replaceChildren(ui.loadingBlock("정산 자료를 불러오는 중…"));
 
@@ -28,6 +30,8 @@ export async function renderSettle(root, ctx) {
   let loadError = "";
   /* 정산 보기: 팀원별(기존) ↔ 현장별(누가 어느 현장에 몇 일·몇 공수 들어갔는지) */
   let groupBy = ctx.state.settleGroupBy === "site" ? "site" : "member";
+  /* 현장 상세 페이지 — 값이 있으면 그 현장의 1일~말일 기록만 한 페이지로 보여 줍니다. */
+  let openSiteKey = null;
 
   try {
     await ctx.reloadMembers();
@@ -74,8 +78,23 @@ export async function renderSettle(root, ctx) {
     modeButton("site", "현장별")
   );
   const recordCard = el("section", { class: "card" });
-  root.replaceChildren(header, monthBar, modeBar, totalsCard, memberCard, siteWrap, recordCard);
+  const detailWrap = el("div", { class: "stack" });
+  detailWrap.style.display = "none";
+  root.replaceChildren(header, monthBar, modeBar, totalsCard, memberCard, siteWrap, recordCard, detailWrap);
   if (loadError) root.prepend(el("div", { class: "inline-error" }, loadError));
+
+  /* 안드로이드 뒤로가기(제스처)로도 정산 목록으로 돌아오게 합니다. */
+  const onPopState = () => {
+    if (!alive()) {
+      window.removeEventListener("popstate", onPopState);
+      return;
+    }
+    if (openSiteKey) {
+      openSiteKey = null;
+      draw();
+    }
+  };
+  window.addEventListener("popstate", onPopState);
 
   draw();
 
@@ -105,6 +124,7 @@ export async function renderSettle(root, ctx) {
     ctx.setMonth(month);
     monthBar.children[1].textContent = calc.monthLabel(month);
     recordCard.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
+    detailWrap.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
     memberCard.replaceChildren();
     siteWrap.replaceChildren();
     try {
@@ -212,21 +232,31 @@ export async function renderSettle(root, ctx) {
     return result.sort((a, b) => b.gongsu - a.gongsu || a.name.localeCompare(b.name, "ko"));
   }
 
-  /** 현장 카드 하나 — 현장 요약 + 사람별(몇 일·몇 공수) */
+  /** 현장 카드 하나 — 현장 요약 + 사람별(몇 일·몇 공수). 제목을 누르면 현장 상세 페이지가 열립니다. */
   function siteCard(group) {
     return el(
       "section",
       { class: "card" },
       el(
-        "div",
-        { class: "card__head" },
-        el("h3", { class: "card__title" }, group.name),
+        "button",
+        {
+          class: "site-open",
+          type: "button",
+          "aria-label": `${group.name} 상세 보기`,
+          onclick: () => openSiteDetail(group.key),
+        },
         el(
           "span",
-          { class: "muted small" },
-          `${group.people}명 · ${group.days}일 · ${calc.fmtGongsu(group.gongsu)}공수`,
-          seesWage() ? ` · ${calc.fmtWon(group.pay)}` : ""
-        )
+          { class: "site-open__text" },
+          el("strong", { class: "site-open__title" }, group.name),
+          el(
+            "span",
+            { class: "site-open__meta" },
+            `${group.people}명 · ${group.days}일 · ${calc.fmtGongsu(group.gongsu)}공수`,
+            seesWage() ? ` · ${calc.fmtWon(group.pay)}` : ""
+          )
+        ),
+        el("span", { class: "site-open__chev", "aria-hidden": "true", html: "›" })
       ),
       el(
         "div",
@@ -265,8 +295,272 @@ export async function renderSettle(root, ctx) {
     );
   }
 
+  /* ---------------- 현장 상세 페이지 (그 현장 1일~말일 기록 한 페이지) ---------------- */
+
+  /** 그 현장의 이 달 기록 — 날짜 오름차순(1일 → 말일), 같은 날은 출근 시각 순 */
+  function siteRecords(key) {
+    return records
+      .filter((record) => (record.siteId || "_none") === key)
+      .sort((a, b) => {
+        const byDate = String(a.date || "").localeCompare(String(b.date || ""));
+        if (byDate) return byDate;
+        return (a.checkIn ? a.checkIn.getTime() : 0) - (b.checkIn ? b.checkIn.getTime() : 0);
+      });
+  }
+
+  function siteNameOf(key, list = []) {
+    const site = ctx.sites.find((s) => s.id === key);
+    if (site) return site.name;
+    const named = list.find((record) => record.siteName);
+    if (named) return named.siteName;
+    return key === "_none" ? "현장 미지정" : "이름 없는 현장";
+  }
+
+  /** '2026년 12월 1일 ~ 12월 31일' */
+  function monthSpanLabel(monthKey) {
+    const [y, m] = monthKey.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `${y}년 ${m}월 1일 ~ ${m}월 ${last}일`;
+  }
+
+  /** 상세 페이지 요약 — 현장별 카드와 같은 셈법(사람별 합계를 한 번만 반올림) */
+  function siteSummary(list) {
+    const withIn = list.filter((record) => record.checkIn);
+    const people = new Set(withIn.map((record) => record.uid || record.memberName || "?")).size;
+    const closed = withIn.filter((record) => record.checkOut);
+    const gongsu = closed.reduce((sum, record) => sum + (record.gongsu || 0), 0);
+    const byWorker = new Map();
+    for (const record of closed) {
+      const key = record.uid || record.memberName || "?";
+      if (!byWorker.has(key)) byWorker.set(key, { uid: record.uid || "", gongsu: 0 });
+      byWorker.get(key).gongsu += record.gongsu || 0;
+    }
+    let pay = 0;
+    for (const worker of byWorker.values()) {
+      const member = ctx.members.find((m) => m.uid === worker.uid) || null;
+      pay += Math.round(worker.gongsu * (member?.dailyWage || DEFAULT_WAGE));
+    }
+    return { people, days: closed.length, gongsu, pay };
+  }
+
+  /** 날짜별 묶음 (기록이 없는 날은 빈 행을 만들지 않습니다) */
+  function byDateGroups(list) {
+    const groups = [];
+    let current = null;
+    for (const record of list) {
+      const key = record.date || calc.dayKey(record.checkIn) || "";
+      if (!current || current.key !== key) {
+        current = { key, records: [] };
+        groups.push(current);
+      }
+      current.records.push(record);
+    }
+    return groups;
+  }
+
+  function dayLabel(dateKey) {
+    if (!dateKey) return "날짜 없음";
+    const label = calc.koDate(`${dateKey}T00:00:00+09:00`);
+    return label === "-" ? dateKey : label;
+  }
+
+  function detailRow(record) {
+    const inner = [
+      el(
+        "div",
+        { class: "detail-row__main" },
+        el(
+          "div",
+          { class: "detail-row__name" },
+          el("strong", {}, memberNameOf(record)),
+          record.checkIn && !record.checkOut ? el("span", { class: "pill pill--soon" }, "근무중") : null
+        ),
+        el(
+          "span",
+          { class: "detail-row__time" },
+          `${record.checkIn ? calc.timeHM(record.checkIn) : "출근 기록 없음"} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`
+        ),
+        record.memo ? el("span", { class: "detail-row__memo" }, record.memo) : null
+      ),
+      el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`),
+      canEdit() ? el("span", { class: "detail-row__chev", "aria-hidden": "true", html: "›" }) : null,
+    ];
+    return canEdit()
+      ? el(
+          "button",
+          {
+            class: "detail-row",
+            type: "button",
+            "aria-label": `${memberNameOf(record)} ${dayLabel(record.date)} 기록 수정`,
+            onclick: () => openEditRecord(record),
+          },
+          ...inner
+        )
+      : el("div", { class: "detail-row detail-row--static" }, ...inner);
+  }
+
+  function drawSiteDetail() {
+    /* 목록 쪽 요소를 잠시 감추고 상세 페이지만 보여 줍니다. */
+    header.style.display = "none";
+    modeBar.style.display = "none";
+    totalsCard.style.display = "none";
+    memberCard.style.display = "none";
+    siteWrap.style.display = "none";
+    recordCard.style.display = "none";
+    detailWrap.style.display = "";
+    monthBar.children[1].textContent = calc.monthLabel(month);
+
+    const list = siteRecords(openSiteKey);
+    const name = siteNameOf(openSiteKey, list);
+    const summary = siteSummary(list);
+    const groups = byDateGroups(list);
+
+    const csvButton = el(
+      "button",
+      { class: "text-btn", type: "button", onclick: () => exportSiteSettlement(openSiteKey, name) },
+      "CSV"
+    );
+
+    const head = el(
+      "section",
+      { class: "card site-detail__head" },
+      el("p", { class: "site-detail__kick" }, "현장 정산"),
+      el("h2", { class: "site-detail__title" }, name),
+      el("p", { class: "site-detail__period" }, monthSpanLabel(month)),
+      el(
+        "div",
+        { class: "site-detail__chips" },
+        el("span", { class: "site-detail__chip" }, `${summary.people}명`),
+        el("span", { class: "site-detail__chip" }, `${summary.days}일`),
+        el("span", { class: "site-detail__chip site-detail__chip--main" }, `${calc.fmtGongsu(summary.gongsu)}공수`),
+        seesWage()
+          ? el("span", { class: "site-detail__chip site-detail__chip--pay" }, `예상 ${calc.fmtWon(summary.pay)}`)
+          : null
+      )
+    );
+
+    const recordsCard = el(
+      "section",
+      { class: "card" },
+      el(
+        "div",
+        { class: "card__head" },
+        el("h3", { class: "card__title" }, `${Number(month.slice(5, 7))}월 기록`),
+        el("span", { class: "muted small" }, `${list.length}건`)
+      ),
+      canEdit() ? el("p", { class: "muted small" }, "기록을 누르면 출·퇴근 시각을 고칠 수 있습니다.") : null,
+      groups.length
+        ? el(
+            "div",
+            { class: "daygroups" },
+            groups.map((group) =>
+              el(
+                "div",
+                { class: "daygroup" },
+                el(
+                  "div",
+                  { class: "daygroup__head" },
+                  el("strong", { class: "daygroup__date" }, dayLabel(group.key)),
+                  el(
+                    "span",
+                    { class: "daygroup__sum" },
+                    `${new Set(group.records.filter((r) => r.checkIn).map((r) => r.uid || r.memberName || "?")).size}명 · ${calc.fmtGongsu(
+                      group.records.filter((r) => r.checkOut).reduce((sum, r) => sum + (r.gongsu || 0), 0)
+                    )}공수`
+                  )
+                ),
+                group.records.map((record) => detailRow(record))
+              )
+            )
+          )
+        : ui.emptyBlock(icons.calendar, "이 달 기록이 없습니다", "월을 바꾸거나 다른 현장을 확인해 보세요.")
+    );
+
+    detailWrap.replaceChildren(
+      el(
+        "div",
+        { class: "site-detail__top" },
+        el(
+          "button",
+          { class: "btn btn--soft btn--sm btn--inline", type: "button", onclick: () => closeSiteDetail() },
+          el("span", {
+            class: "back-chev",
+            "aria-hidden": "true",
+            html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
+          }),
+          "정산 목록"
+        ),
+        csvButton
+      ),
+      head,
+      recordsCard
+    );
+  }
+
+  function openSiteDetail(key) {
+    if (!key) return;
+    openSiteKey = key;
+    /* 휴대폰 뒤로가기(제스처)로도 목록으로 돌아올 수 있게 한 칸 쌓아 둡니다. */
+    try {
+      history.pushState({ ...(history.state || {}), settleSite: key }, "");
+    } catch (error) {
+      /* pushState를 막는 환경이면 화면 안의 버튼만 씁니다. */
+    }
+    draw();
+    window.scrollTo({ top: 0 });
+  }
+
+  function closeSiteDetail() {
+    if (!openSiteKey) return;
+    openSiteKey = null;
+    draw();
+    if (history.state?.settleSite) {
+      history.back();
+      return;
+    }
+  }
+
+  /** 현장 하나의 이 달 기록을 CSV로 (일당·예상급여는 관리자만) */
+  function exportSiteSettlement(key, name) {
+    const list = siteRecords(key);
+    const summary = siteSummary(list);
+    const rows = [
+      ["현장", name],
+      ["기간", monthSpanLabel(month)],
+      ["인원", `${summary.people}명`],
+      ["일수", `${summary.days}일`],
+      ["총공수", calc.fmtGongsu(summary.gongsu)],
+    ];
+    if (seesWage()) rows.push(["예상금액", summary.pay]);
+    rows.push([], ["상세 기록"], ["날짜", "이름", "출근", "퇴근", "공수", "메모"]);
+    for (const record of list) {
+      rows.push([
+        record.date || calc.dayKey(record.checkIn),
+        memberNameOf(record),
+        record.checkIn ? calc.timeHM(record.checkIn) : "",
+        record.checkOut ? calc.timeHM(record.checkOut) : "",
+        calc.fmtGongsu(record.gongsu),
+        record.memo || "",
+      ]);
+    }
+    const safeName = String(name).replace(/[\\/:*?"<>|]/g, "_").trim() || "현장";
+    ui.downloadText(`정산_현장_${safeName}_${month}.csv`, ui.toCsv(rows));
+    toast("현장 기록 CSV를 내려받았습니다.");
+  }
+
   function draw() {
     monthBar.children[1].textContent = calc.monthLabel(month);
+    if (openSiteKey) {
+      drawSiteDetail();
+      return;
+    }
+    /* 목록으로 돌아올 때 상세 페이지가 남지 않게 정리합니다. */
+    detailWrap.style.display = "none";
+    detailWrap.replaceChildren();
+    header.style.display = "";
+    modeBar.style.display = "";
+    totalsCard.style.display = "";
+    recordCard.style.display = "";
     const rows = memberRows();
     const totalGongsu = rows.reduce((sum, r) => sum + r.totalGongsu, 0);
     const totalPay = rows.reduce((sum, r) => sum + r.pay, 0);
@@ -325,7 +619,7 @@ export async function renderSettle(root, ctx) {
             seesWage() ? el("button", { class: "text-btn", type: "button", onclick: exportSettlement }, "CSV") : null
           ),
           groups.length
-            ? el("p", { class: "muted small" }, "현장 이름 아래에 이 달 그 현장에 들어간 사람과 일수·공수가 표시됩니다. 사람을 누르면 아래 기록 목록이 그 사람만 표시됩니다.")
+            ? el("p", { class: "muted small" }, "현장 이름을 누르면 그 현장의 1일~말일 기록을 한 페이지로 보여 줍니다. 사람을 누르면 아래 기록 목록이 그 사람만 표시됩니다.")
             : null
         ),
         ...(groups.length
@@ -563,6 +857,9 @@ export async function renderSettle(root, ctx) {
                 ctx.profile.name
               );
               toast("기록을 수정했습니다.");
+              if (openSiteKey && (values.siteId || "_none") !== openSiteKey) {
+                toast("현장이 바뀌어 이 현장 목록에서는 빠졌습니다.");
+              }
               await refreshRecords();
             } catch (error) {
               toast(data.errorMessage(error), "error");

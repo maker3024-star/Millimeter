@@ -1467,6 +1467,225 @@ img.brand-mark--lg {
   color: var(--muted);
 }
 
+/* 현장 카드 제목 = 상세 페이지로 가는 버튼 */
+.site-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin: -6px -4px 0;
+  padding: 6px 4px 8px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  border-radius: 10px;
+}
+
+.site-open:active {
+  background: #f4f8f6;
+}
+
+.site-open__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.site-open__title {
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.site-open__meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.site-open__chev {
+  flex: 0 0 auto;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+/* ---------------- 현장 상세 페이지 ---------------- */
+
+.site-detail__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 2px 0;
+}
+
+.back-chev {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  color: var(--green);
+}
+
+.back-chev svg {
+  width: 16px;
+  height: 16px;
+}
+
+.site-detail__top .text-btn {
+  padding: 6px 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.site-detail__head {
+  gap: 4px;
+}
+
+.site-detail__kick {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--green-500);
+}
+
+.site-detail__title {
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  word-break: keep-all;
+}
+
+.site-detail__period {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.site-detail__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.site-detail__chip {
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: #f1f4f6;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.site-detail__chip--main {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.site-detail__chip--pay {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.daygroups {
+  display: flex;
+  flex-direction: column;
+}
+
+.daygroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.daygroup + .daygroup .daygroup__head {
+  border-top: 1px solid var(--line);
+}
+
+.daygroup__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 2px 5px;
+}
+
+.daygroup__date {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.daygroup__sum {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 2px;
+  border: none;
+  background: none;
+  text-align: left;
+  border-radius: 10px;
+}
+
+.detail-row + .detail-row {
+  border-top: 1px dashed var(--line);
+}
+
+.detail-row:active {
+  background: #f4f8f6;
+}
+
+.detail-row__main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.detail-row__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.detail-row__time {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-row__memo {
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-row__chev {
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.detail-row--static {
+  padding: 9px 2px;
+}
+
 /* ---------------- 모달 ---------------- */
 
 .modal-backdrop {
