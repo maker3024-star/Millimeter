@@ -1277,6 +1277,8 @@ img.brand-mark--lg {
 .day-item__actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
   margin-top: -2px;
 }
 
