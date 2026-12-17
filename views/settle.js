@@ -521,7 +521,7 @@ export async function renderSettle(root, ctx) {
         el("h3", { class: "card__title" }, `${Number(month.slice(5, 7))}월 기록`),
         el("span", { class: "muted small" }, `${list.length}건`)
       ),
-      canEdit() ? el("p", { class: "muted small" }, "이름을 누르면 그 기록을 고칠 수 있습니다.") : null,
+      canEdit() && list.length ? el("p", { class: "muted small" }, "이름을 누르면 그 기록을 고칠 수 있습니다.") : null,
       groups.length
         ? el(
             "div",
