@@ -88,9 +88,9 @@ export async function renderRecords(root, ctx) {
   const monthBar = el(
     "div",
     { class: "month-bar" },
-    el("button", { class: "icon-btn icon-btn--outline", type: "button", "aria-label": "이전 달", html: "‹", onclick: () => shift(-1) }),
+    el("button", { class: "icon-btn icon-btn--outline month-step", type: "button", "aria-label": "이전 달", html: icons.chevronLeft, onclick: () => shift(-1) }),
     el("button", { class: "month-label", type: "button", onclick: () => pickMonth() }, calc.monthLabel(month)),
-    el("button", { class: "icon-btn icon-btn--outline", type: "button", "aria-label": "다음 달", html: "›", onclick: () => shift(1) })
+    el("button", { class: "icon-btn icon-btn--outline month-step", type: "button", "aria-label": "다음 달", html: icons.chevronRight, onclick: () => shift(1) })
   );
 
   const summary = el("section", { class: "card summary-card" });

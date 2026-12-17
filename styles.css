@@ -951,12 +951,51 @@ img.brand-mark--lg {
 
 .month-label {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   font-size: 17px;
   font-weight: 750;
   letter-spacing: -0.02em;
   padding: 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* 월 이동 화살표 — 작고 흐려서 잘 안 보이던 것을 눌러야 하는 버튼으로.
+   터치 영역 46×46px, 진한 초록 화살표(26px)·테두리·흰 바탕·그림자 */
+.month-step {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1.5px solid #b9cec6;
+  border-radius: 15px;
+  background: var(--card);
+  color: var(--green);
+  box-shadow: 0 1px 2px rgba(23, 35, 45, 0.1), 0 3px 10px -6px rgba(23, 35, 45, 0.35);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, color 0.15s ease;
+}
+
+.month-step svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2.4;
+}
+
+.month-step:hover {
+  background: var(--green-soft);
+  border-color: var(--green-500);
+  color: var(--green-700);
+}
+
+.month-step:active {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green-700);
+  transform: scale(0.94);
 }
 
 .summary-grid {
@@ -1543,13 +1582,14 @@ img.brand-mark--lg {
 }
 
 .site-detail__head {
-  gap: 10px;
+  gap: 9px;
+  padding: 16px;
 }
 
 .site-detail__id {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .site-detail__title {
@@ -1559,16 +1599,19 @@ img.brand-mark--lg {
   word-break: keep-all;
 }
 
-.site-detail__period {
-  font-size: 12px;
+.site-detail__chips-label {
+  align-self: center;
+  font-size: 11px;
+  font-weight: 800;
   color: var(--muted);
+  letter-spacing: 0.01em;
 }
 
 .site-detail__chips {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .site-detail__chip {
@@ -1595,9 +1638,9 @@ img.brand-mark--lg {
 .site-cal-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
 .site-cal {
@@ -1611,7 +1654,7 @@ img.brand-mark--lg {
   font-size: 10.5px;
   font-weight: 700;
   color: var(--muted);
-  line-height: 1.4;
+  line-height: 1.3;
 }
 
 .site-cal__dow.is-sun {
@@ -1623,7 +1666,7 @@ img.brand-mark--lg {
 }
 
 .site-cal__cell {
-  height: 31px;
+  height: 27px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1685,6 +1728,12 @@ img.brand-mark--lg {
   border-color: var(--green);
 }
 
+/* 선택한 기간 안의 날짜(기간이 달 전체일 때는 표시하지 않음) */
+.site-cal__cell.is-in-range:not(.is-selected) {
+  outline: 1.5px solid var(--green-line);
+  outline-offset: -1.5px;
+}
+
 .site-cal__cell.is-selected .site-cal__day,
 .site-cal__cell.is-selected.is-sun .site-cal__day,
 .site-cal__cell.is-selected.is-sat .site-cal__day {
@@ -1695,15 +1744,104 @@ img.brand-mark--lg {
   color: #cfe0d9;
 }
 
-.site-cal__hint {
-  font-size: 10.5px;
-  color: var(--muted);
-  line-height: 1.35;
-}
-
 /* 날짜별 이름 목록 (그날 들어간 사람만) */
 .site-detail__records {
   gap: 8px;
+  padding: 16px;
+}
+
+/* '선택 기간 기록' 머리 — 오른쪽에 기간·N일·N명 요약 */
+.site-detail__range-head {
+  align-items: baseline;
+  gap: 8px;
+}
+
+.range-head-sum {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--green-500);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.range-edit-hint {
+  margin-top: -2px;
+  font-size: 11.5px;
+}
+
+/* 기간 선택 — 시작일·종료일 + 빠른 선택 */
+.range-dates {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.range-date {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.range-date__label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.range-date__input {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.range-date__input:focus-visible {
+  border-color: var(--green-500);
+}
+
+.range-tilde {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.range-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.range-preset {
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.range-preset.is-active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
+.range-preset:active {
+  transform: scale(0.97);
 }
 
 .daygroups {

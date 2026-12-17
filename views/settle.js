@@ -36,6 +36,11 @@ export async function renderSettle(root, ctx) {
   /* 현장 상세 달력에서 마지막으로 누른 날짜(선택 표시용) */
   let pickedDay = "";
   let calGrid = null;
+  /* 현장 상세 '기간별 기록' 범위 — 이 달 안에서만 고를 수 있습니다. */
+  let rangeStart = "";
+  let rangeEnd = "";
+  /* 기간 카드에서 다시 그릴 요소들 */
+  let rangeRefs = null;
 
   try {
     await ctx.reloadMembers();
@@ -67,9 +72,9 @@ export async function renderSettle(root, ctx) {
   const monthBar = el(
     "div",
     { class: "month-bar" },
-    el("button", { class: "icon-btn icon-btn--outline", type: "button", "aria-label": "이전 달", html: "‹", onclick: () => shift(-1) }),
+    el("button", { class: "icon-btn icon-btn--outline month-step", type: "button", "aria-label": "이전 달", html: icons.chevronLeft, onclick: () => shift(-1) }),
     el("button", { class: "month-label", type: "button", onclick: () => toast("월 선택은 아래 목록 상단의 화살표로 이동합니다.") }, calc.monthLabel(month)),
-    el("button", { class: "icon-btn icon-btn--outline", type: "button", "aria-label": "다음 달", html: "›", onclick: () => shift(1) })
+    el("button", { class: "icon-btn icon-btn--outline month-step", type: "button", "aria-label": "다음 달", html: icons.chevronRight, onclick: () => shift(1) })
   );
 
   const totalsCard = el("section", { class: "card summary-card" });
@@ -96,6 +101,9 @@ export async function renderSettle(root, ctx) {
     if (openSiteKey) {
       openSiteKey = null;
       pickedDay = "";
+      rangeStart = "";
+      rangeEnd = "";
+      rangeRefs = null;
       draw();
     }
   };
@@ -128,6 +136,9 @@ export async function renderSettle(root, ctx) {
     month = calc.shiftMonth(month, delta);
     ctx.setMonth(month);
     pickedDay = "";
+    /* 달을 바꾸면 기간도 그 달 기본값(1일~오늘)으로 다시 맞춥니다. */
+    rangeStart = "";
+    rangeEnd = "";
     monthBar.children[1].textContent = calc.monthLabel(month);
     recordCard.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
     detailWrap.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
@@ -417,6 +428,7 @@ export async function renderSettle(root, ctx) {
       if (cell.isToday) classes.push("is-today");
       if (people) classes.push("has-record");
       if (cell.key === pickedDay) classes.push("is-selected");
+      if (rangeStart && rangeEnd && cell.key >= rangeStart && cell.key <= rangeEnd) classes.push("is-in-range");
       grid.append(
         el(
           "button",
@@ -426,7 +438,7 @@ export async function renderSettle(root, ctx) {
             dataset: { day: cell.key },
             "aria-pressed": cell.key === pickedDay ? "true" : "false",
             "aria-label": `${cell.day}일 ${DOW_LABEL[cell.dow]}요일${people ? `, ${people}명` : ", 기록 없음"}`,
-            onclick: () => jumpToDay(cell.key),
+            onclick: () => selectDay(cell.key),
           },
           el("span", { class: "site-cal__day" }, String(cell.day)),
           people ? el("span", { class: "site-cal__count" }, String(people)) : null
@@ -437,30 +449,103 @@ export async function renderSettle(root, ctx) {
     return grid;
   }
 
-  /** 달력에서 날짜를 누르면 그날 기록 묶음으로 이동합니다. */
-  function jumpToDay(dateKey) {
-    const target = detailWrap.querySelector(`.daygroup[data-day="${dateKey}"]`);
-    if (!target) {
+  /** 달력에서 날짜를 누르면 그날 하루만 기간으로 잡아 아래 목록에 그날 사람만 보여 줍니다. */
+  function selectDay(dateKey) {
+    const has = siteRecords(openSiteKey).some(
+      (record) => (record.date || calc.dayKey(record.checkIn)) === dateKey
+    );
+    if (!has) {
       toast(`${dayLabel(dateKey)}에는 기록이 없습니다.`);
       return;
     }
     pickedDay = dateKey;
-    if (calGrid) {
-      for (const cell of calGrid.querySelectorAll(".site-cal__cell")) {
-        const on = cell.dataset.day === dateKey;
-        cell.classList.toggle("is-selected", on);
-        if (cell.dataset.day) cell.setAttribute("aria-pressed", on ? "true" : "false");
-      }
+    rangeStart = dateKey;
+    rangeEnd = dateKey;
+    syncSiteDetail();
+  }
+
+  /* ---------------- 기간 선택 도우미 ---------------- */
+
+  /** 이 달의 첫날·말일 */
+  function monthBounds(monthKey) {
+    const [y, m] = monthKey.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return {
+      first: `${monthKey}-01`,
+      last: `${monthKey}-${String(last).padStart(2, "0")}`,
+      days: last,
+    };
+  }
+
+  /** dateKey에 일수를 더한 날짜 키 */
+  function addDays(dateKey, delta) {
+    const [y, m, d] = dateKey.split("-").map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d + delta));
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+  }
+
+  /** 기간 기본값 — 이번 달이면 1일~오늘, 아니면 1일~말일 */
+  function defaultRange(monthKey) {
+    const bounds = monthBounds(monthKey);
+    const today = calc.dayKey(new Date());
+    if (today >= bounds.first && today <= bounds.last) return { start: bounds.first, end: today };
+    return { start: bounds.first, end: bounds.last };
+  }
+
+  /** 최근 N일 (그 달 안에서) */
+  function lastDaysRange(monthKey, days) {
+    const bounds = monthBounds(monthKey);
+    const today = calc.dayKey(new Date());
+    const end = today >= bounds.first && today <= bounds.last ? today : bounds.last;
+    const start = addDays(end, -(days - 1));
+    return { start: start < bounds.first ? bounds.first : start, end };
+  }
+
+  /** '12월 1일 ~ 17일' */
+  function rangeLabel(start, end) {
+    const dayOf = (key) => Number(key.slice(8, 10));
+    if (start === end) return `${Number(start.slice(5, 7))}월 ${dayOf(start)}일`;
+    const sameMonth = start.slice(0, 7) === end.slice(0, 7);
+    return `${Number(start.slice(5, 7))}월 ${dayOf(start)}일 ~ ${sameMonth ? `${dayOf(end)}일` : rangeLabel(end, end)}`;
+  }
+
+  /** 선택 기간 안의 기록만 (이 달 기록에서 걸러 냅니다) */
+  function rangeRecords() {
+    return siteRecords(openSiteKey).filter((record) => {
+      const key = record.date || calc.dayKey(record.checkIn);
+      return key && key >= rangeStart && key <= rangeEnd;
+    });
+  }
+
+  /** 기간 목록 요약 — 기록이 있는 날 수와 사람 수 */
+  function rangeSummaryOf(list) {
+    const days = new Set();
+    const people = new Set();
+    for (const record of list) {
+      const key = record.date || calc.dayKey(record.checkIn);
+      if (key) days.add(key);
+      if (record.checkIn) people.add(record.uid || record.memberName || "?");
     }
-    /* 어느 날짜로 이동했는지 한눈에 보이도록 그 날짜 머리글을 잠깐 표시합니다. */
-    const groupHead = target.querySelector(".daygroup__head");
-    if (groupHead) {
-      groupHead.classList.add("is-flash");
-      setTimeout(() => groupHead.classList.remove("is-flash"), 1300);
-    }
-    /* 위에 붙어 있는 앱 헤더(64px) 아래로 날짜 머리글이 오게 맞춥니다. */
-    const top = target.getBoundingClientRect().top + window.scrollY - 72;
-    window.scrollTo({ top: top < 0 ? 0 : top, behavior: "smooth" });
+    return { days: days.size, people: people.size };
+  }
+
+  /** 날짜 머리글 `12월 16일 (수) · 3명` + 이름 알약만 (시각·공수·메모는 수정 시트에서) */
+  function dayGroupCard(group) {
+    return el(
+      "div",
+      { class: "daygroup", dataset: { day: group.key } },
+      el(
+        "div",
+        { class: "daygroup__head" },
+        el("strong", { class: "daygroup__date" }, `${dayLabel(group.key)} · ${group.records.length}명`)
+      ),
+      el(
+        "div",
+        { class: "daynames" },
+        group.records.map((record) => dayName(record))
+      )
+    );
   }
 
   function drawSiteDetail() {
@@ -477,7 +562,13 @@ export async function renderSettle(root, ctx) {
     const list = siteRecords(openSiteKey);
     const name = siteNameOf(openSiteKey, list);
     const summary = siteSummary(list);
-    const groups = byDateGroups(list);
+
+    /* 기간이 없으면 그 달 기본값(1일~오늘)으로 잡습니다. */
+    if (!rangeStart || !rangeEnd) {
+      const base = defaultRange(month);
+      rangeStart = base.start;
+      rangeEnd = base.end;
+    }
 
     const csvButton = el(
       "button",
@@ -492,10 +583,10 @@ export async function renderSettle(root, ctx) {
         "div",
         { class: "site-detail__id" },
         el("h2", { class: "site-detail__title" }, name),
-        el("p", { class: "site-detail__period" }, monthSpanLabel(month)),
         el(
           "div",
           { class: "site-detail__chips" },
+          el("span", { class: "site-detail__chips-label" }, "이 달 전체"),
           el("span", { class: "site-detail__chip" }, `${summary.people}명`),
           el("span", { class: "site-detail__chip" }, `${summary.days}일`),
           el("span", { class: "site-detail__chip site-detail__chip--main" }, `${calc.fmtGongsu(summary.gongsu)}공수`),
@@ -507,40 +598,97 @@ export async function renderSettle(root, ctx) {
       el(
         "div",
         { class: "site-cal-block" },
-        siteCalendar(list),
-        list.length ? el("p", { class: "site-cal__hint" }, "숫자는 그날 인원 · 날짜를 누르면 이동") : null
+        siteCalendar(list)
       )
     );
+
+    /* ---- 기간별 기록 카드: 기간을 직접 정하고 그 안의 이름만 봅니다 ---- */
+    const bounds = monthBounds(month);
+    const presets = el("div", { class: "range-presets", role: "group", "aria-label": "기간 빠른 선택" });
+
+    const startInput = el("input", {
+      class: "range-date__input",
+      type: "date",
+      name: "rangeStart",
+      value: rangeStart,
+      min: bounds.first,
+      max: bounds.last,
+      "aria-label": "기간 시작일",
+    });
+    const endInput = el("input", {
+      class: "range-date__input",
+      type: "date",
+      name: "rangeEnd",
+      value: rangeEnd,
+      min: bounds.first,
+      max: bounds.last,
+      "aria-label": "기간 종료일",
+    });
+    startInput.addEventListener("change", () => applyRange(startInput.value, endInput.value));
+    endInput.addEventListener("change", () => applyRange(startInput.value, endInput.value));
+
+    const countEl = el("span", { class: "range-head-sum" }, "");
+    const listHost = el("div", { class: "daygroups" });
+
+    /* 다시 그릴 때 쓰는 참조들 */
+    rangeRefs = { presets, startInput, endInput, countEl, listHost };
+
+    for (const preset of [
+      { label: "이번 달", range: defaultRange(month) },
+      { label: "최근 7일", range: lastDaysRange(month, 7) },
+      { label: "월 전체", range: { start: bounds.first, end: bounds.last } },
+    ]) {
+      presets.append(
+        el(
+          "button",
+          {
+            class: "range-preset",
+            type: "button",
+            dataset: { start: preset.range.start, end: preset.range.end },
+            onclick: () => applyRange(preset.range.start, preset.range.end),
+          },
+          preset.label
+        )
+      );
+    }
 
     const recordsCard = el(
       "section",
       { class: "card site-detail__records" },
       el(
         "div",
-        { class: "card__head" },
-        el("h3", { class: "card__title" }, `${Number(month.slice(5, 7))}월 기록`),
-        el("span", { class: "muted small" }, `${list.length}건`)
+        { class: "card__head site-detail__range-head" },
+        el("h3", { class: "card__title" }, "선택 기간 기록"),
+        countEl
       ),
-      canEdit() && list.length ? el("p", { class: "muted small" }, "이름을 누르면 그 기록을 고칠 수 있습니다.") : null,
-      groups.length
+      el(
+        "div",
+        { class: "range-dates" },
+        el(
+          "label",
+          { class: "range-date" },
+          el("span", { class: "range-date__label" }, "시작"),
+          startInput
+        ),
+        el("span", { class: "range-tilde", "aria-hidden": "true" }, "~"),
+        el(
+          "label",
+          { class: "range-date" },
+          el("span", { class: "range-date__label" }, "종료"),
+          endInput
+        )
+      ),
+      presets,
+      listHost,
+      list.length
         ? el(
-            "div",
-            { class: "daygroups" },
-            groups.map((group) =>
-              el(
-                "div",
-                { class: "daygroup", dataset: { day: group.key } },
-                el(
-                  "div",
-                  { class: "daygroup__head" },
-                  el("strong", { class: "daygroup__date" }, dayLabel(group.key)),
-                  el("span", { class: "daygroup__sum" }, `${group.records.length}명`)
-                ),
-                el("div", { class: "daynames" }, group.records.map((record) => dayName(record)))
-              )
-            )
+            "p",
+            { class: "muted small range-edit-hint" },
+            canEdit()
+              ? "달력 날짜를 누르면 그날만, 이름을 누르면 그 기록을 고칠 수 있습니다."
+              : "달력 날짜를 누르면 그날 기록만 보입니다."
           )
-        : ui.emptyBlock(icons.calendar, "이 달 기록이 없습니다", "월을 바꾸거나 다른 현장을 확인해 보세요.")
+        : null
     );
 
     detailWrap.replaceChildren(
@@ -562,12 +710,79 @@ export async function renderSettle(root, ctx) {
       head,
       recordsCard
     );
+
+    syncSiteDetail();
+  }
+
+  /** 기간 적용 — 이 달 밖으로 나가면 그 달 안으로 맞추고, 시작>종료는 서로 바꿉니다. */
+  function applyRange(start, end) {
+    const bounds = monthBounds(month);
+    let s = start && start >= bounds.first && start <= bounds.last ? start : bounds.first;
+    let e = end && end >= bounds.first && end <= bounds.last ? end : bounds.last;
+    if (s > e) {
+      const swap = s;
+      s = e;
+      e = swap;
+    }
+    rangeStart = s;
+    rangeEnd = e;
+    pickedDay = s === e ? s : "";
+    syncSiteDetail();
+  }
+
+  /** 기간 목록·요약·달력 표시를 지금 기간에 맞춥니다. */
+  function syncSiteDetail() {
+    if (!rangeRefs) return;
+    const { presets, startInput, endInput, countEl, listHost } = rangeRefs;
+
+    if (startInput.value !== rangeStart) startInput.value = rangeStart;
+    if (endInput.value !== rangeEnd) endInput.value = rangeEnd;
+    let presetMarked = false;
+    for (const btn of presets.querySelectorAll("button")) {
+      const hit = !presetMarked && btn.dataset.start === rangeStart && btn.dataset.end === rangeEnd;
+      btn.classList.toggle("is-active", hit);
+      if (hit) presetMarked = true;
+    }
+
+    const list = rangeRecords();
+    const groups = byDateGroups(list);
+    const rangeSum = rangeSummaryOf(list);
+    const monthListCount = siteRecords(openSiteKey).length;
+
+    countEl.textContent = `${rangeLabel(rangeStart, rangeEnd)} · 기록 ${rangeSum.days}일 · ${rangeSum.people}명`;
+
+    listHost.replaceChildren(
+      ...(groups.length
+        ? groups.map((group) => dayGroupCard(group))
+        : [
+            monthListCount
+              ? ui.emptyBlock(icons.calendar, "이 기간에는 기록이 없습니다", "기간을 넓히거나 다른 날짜를 눌러 보세요.")
+              : ui.emptyBlock(icons.calendar, "이 달 현장 기록이 없습니다", "월을 바꾸거나 다른 현장을 확인해 보세요."),
+          ])
+    );
+
+    /* 달력 표시 — 선택한 날은 진하게, 기간이 달 전체가 아닐 때만 기간 안 날짜를 옅게 */
+    if (calGrid) {
+      const bounds = monthBounds(month);
+      const whole = rangeStart === bounds.first && rangeEnd === bounds.last;
+      for (const cell of calGrid.querySelectorAll(".site-cal__cell")) {
+        const day = cell.dataset.day;
+        if (!day) continue;
+        cell.classList.toggle("is-in-range", !whole && day >= rangeStart && day <= rangeEnd);
+        const on = day === pickedDay;
+        cell.classList.toggle("is-selected", on);
+        cell.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    }
   }
 
   function openSiteDetail(key) {
     if (!key) return;
     openSiteKey = key;
     pickedDay = "";
+    rangeStart = "";
+    rangeEnd = "";
+    rangeRefs = null;
     /* 휴대폰 뒤로가기(제스처)로도 목록으로 돌아올 수 있게 한 칸 쌓아 둡니다. */
     try {
       history.pushState({ ...(history.state || {}), settleSite: key }, "");
@@ -582,6 +797,9 @@ export async function renderSettle(root, ctx) {
     if (!openSiteKey) return;
     openSiteKey = null;
     pickedDay = "";
+    rangeStart = "";
+    rangeEnd = "";
+    rangeRefs = null;
     draw();
     if (history.state?.settleSite) {
       history.back();
@@ -626,6 +844,7 @@ export async function renderSettle(root, ctx) {
     /* 목록으로 돌아올 때 상세 페이지가 남지 않게 정리합니다. */
     detailWrap.style.display = "none";
     detailWrap.replaceChildren();
+    rangeRefs = null;
     header.style.display = "";
     modeBar.style.display = "";
     totalsCard.style.display = "";
