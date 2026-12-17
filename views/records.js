@@ -367,6 +367,7 @@ export async function renderRecords(root, ctx) {
           ? kvLine("근무", `${calc.fmtElapsed(record.checkIn)} (진행 중)`)
           : kvLine("근무", split ? fmtMinutes(split.totalMinutes) : "-"),
         moves.length ? kvLine("이동·경유지", `${moves.length}곳`) : null,
+        record.earlyLeave && record.checkOut ? kvLine("조퇴", record.earlyLeaveReason || "조퇴") : null,
         record.memo ? kvLine("메모", record.memo) : null
       ),
       moves.length
@@ -407,6 +408,7 @@ export async function renderRecords(root, ctx) {
           kvLine("팀원", name),
           kvLine("출근", record.checkIn ? `${calc.timeHM(record.checkIn)}${distanceSuffix(record.checkInCoords)}` : "기록 없음"),
           kvLine("퇴근", record.checkOut ? `${calc.timeHM(record.checkOut)}${distanceSuffix(record.checkOutCoords)}` : "기록 전"),
+          record.earlyLeave && record.checkOut ? kvLine("조퇴 사유", record.earlyLeaveReason || "조퇴") : null,
           record.editLog?.length ? kvLine("수정 이력", `${record.editLog.filter((log) => log.action === "edit").length}회`) : null,
           record.memo ? kvLine("메모", record.memo) : null
         )

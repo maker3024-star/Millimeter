@@ -550,6 +550,17 @@ img.brand-mark--lg {
   color: #fff;
 }
 
+/* 조퇴 — 일반 퇴근(초록)과 구분되는 주의 색 */
+.btn--warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: #eed9b4;
+}
+
+.btn--warn:hover:not(:disabled) {
+  background: #fbe9cd;
+}
+
 .btn--lg {
   min-height: 54px;
   font-size: 16px;
@@ -583,6 +594,31 @@ img.brand-mark--lg {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* ‘12:00 이후 가능’ 처럼 잠긴 버튼 아래에 붙는 안내 */
+.checkout-lock {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.early-leave {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.early-leave .field__label {
+  margin: 0;
 }
 
 .text-btn {
