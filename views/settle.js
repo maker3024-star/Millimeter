@@ -29,8 +29,9 @@ export async function renderSettle(root, ctx) {
   let filterUid = "all";
   let showEmptyMembers = false;
   let loadError = "";
-  /* 정산 보기: 팀원별(기존) ↔ 현장별(누가 어느 현장에 몇 일·몇 공수 들어갔는지) */
-  let groupBy = ctx.state.settleGroupBy === "site" ? "site" : "member";
+  /* 정산 보기: 현장별(누가 어느 현장에 몇 일·몇 공수 들어갔는지) ↔ 팀원별(기존)
+     - 처음 열 때는 현장별, 사용자가 팀원별을 고르면 그 화면에서는 계속 팀원별 */
+  let groupBy = ctx.state.settleGroupBy === "member" ? "member" : "site";
   /* 현장 상세 페이지 — 값이 있으면 그 현장의 1일~말일 기록만 한 페이지로 보여 줍니다. */
   let openSiteKey = null;
   /* 현장 상세 달력에서 마지막으로 누른 날짜(선택 표시용) */
@@ -82,9 +83,9 @@ export async function renderSettle(root, ctx) {
   const siteWrap = el("div", { class: "stack" });
   const modeBar = el(
     "div",
-    { class: "segmented", role: "tablist", "aria-label": "팀원별 / 현장별 정산" },
-    modeButton("member", "팀원별"),
-    modeButton("site", "현장별")
+    { class: "segmented", role: "tablist", "aria-label": "현장별 / 팀원별 정산" },
+    modeButton("site", "현장별"),
+    modeButton("member", "팀원별")
   );
   const recordCard = el("section", { class: "card" });
   const detailWrap = el("div", { class: "stack" });
@@ -124,7 +125,7 @@ export async function renderSettle(root, ctx) {
           if (groupBy === id) return;
           groupBy = id;
           ctx.state.settleGroupBy = id;
-          modeBar.replaceChildren(modeButton("member", "팀원별"), modeButton("site", "현장별"));
+          modeBar.replaceChildren(modeButton("site", "현장별"), modeButton("member", "팀원별"));
           draw();
         },
       },
@@ -273,7 +274,7 @@ export async function renderSettle(root, ctx) {
             seesWage() ? ` · ${calc.fmtWon(group.pay)}` : ""
           )
         ),
-        el("span", { class: "site-open__chev", "aria-hidden": "true", html: "›" })
+        el("span", { class: "site-open__chev", "aria-hidden": "true", html: icons.chevronRight })
       ),
       el(
         "div",
@@ -907,7 +908,7 @@ export async function renderSettle(root, ctx) {
             seesWage() ? el("button", { class: "text-btn", type: "button", onclick: exportSettlement }, "CSV") : null
           ),
           groups.length
-            ? el("p", { class: "muted small" }, "현장 이름을 누르면 그 현장의 1일~말일 기록을 한 페이지로 보여 줍니다. 사람을 누르면 아래 기록 목록이 그 사람만 표시됩니다.")
+            ? el("p", { class: "muted small settle-guide" }, "현장을 누르면 달력과 기간별 출석부가 열립니다. 이름을 누르면 그 사람 기록을 고칠 수 있습니다.")
             : null
         ),
         ...(groups.length
