@@ -12,6 +12,7 @@ import * as ui from "../lib/ui.js";
 
 const { el, esc, icons, toast } = ui;
 const DEFAULT_WAGE = 300000;
+const DOW_LABEL = ["일", "월", "화", "수", "목", "금", "토"];
 
 export async function renderSettle(root, ctx) {
   const token = root.dataset.token;
@@ -32,6 +33,9 @@ export async function renderSettle(root, ctx) {
   let groupBy = ctx.state.settleGroupBy === "site" ? "site" : "member";
   /* 현장 상세 페이지 — 값이 있으면 그 현장의 1일~말일 기록만 한 페이지로 보여 줍니다. */
   let openSiteKey = null;
+  /* 현장 상세 달력에서 마지막으로 누른 날짜(선택 표시용) */
+  let pickedDay = "";
+  let calGrid = null;
 
   try {
     await ctx.reloadMembers();
@@ -91,6 +95,7 @@ export async function renderSettle(root, ctx) {
     }
     if (openSiteKey) {
       openSiteKey = null;
+      pickedDay = "";
       draw();
     }
   };
@@ -122,6 +127,7 @@ export async function renderSettle(root, ctx) {
   async function shift(delta) {
     month = calc.shiftMonth(month, delta);
     ctx.setMonth(month);
+    pickedDay = "";
     monthBar.children[1].textContent = calc.monthLabel(month);
     recordCard.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
     detailWrap.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
@@ -364,39 +370,97 @@ export async function renderSettle(root, ctx) {
     return label === "-" ? dateKey : label;
   }
 
-  function detailRow(record) {
-    const inner = [
-      el(
-        "div",
-        { class: "detail-row__main" },
+  /** 기록 목록에는 그날 들어간 사람 이름만 보여 줍니다(시각·공수·메모는 이 목록에서 뺐습니다). */
+  function dayName(record) {
+    const name = memberNameOf(record);
+    if (!canEdit()) return el("span", { class: "dayname dayname--static" }, name);
+    return el(
+      "button",
+      {
+        class: "dayname",
+        type: "button",
+        "aria-label": `${name} ${dayLabel(record.date)} 기록 수정`,
+        onclick: () => openEditRecord(record),
+      },
+      name
+    );
+  }
+
+  /** 현장 상세 달력 — 기록이 있는 날은 그날 인원수를 함께 보여 줍니다. 날짜를 누르면 그날로 이동합니다. */
+  function siteCalendar(list) {
+    const byDate = new Map();
+    for (const record of list) {
+      if (!record.date) continue;
+      if (!byDate.has(record.date)) byDate.set(record.date, new Set());
+      byDate.get(record.date).add(record.uid || record.memberName || "?");
+    }
+
+    const grid = el("div", {
+      class: "site-cal",
+      role: "group",
+      "aria-label": `${calc.monthLabel(month)} 현장 출근 달력`,
+    });
+    grid.append(
+      ...DOW_LABEL.map((dow, index) =>
+        el("div", { class: `site-cal__dow ${index === 0 ? "is-sun" : index === 6 ? "is-sat" : ""}` }, dow)
+      )
+    );
+    for (const cell of calc.calendarCells(month)) {
+      if (!cell) {
+        grid.append(el("div", { class: "site-cal__cell is-empty", "aria-hidden": "true" }));
+        continue;
+      }
+      const people = byDate.get(cell.key)?.size || 0;
+      const classes = ["site-cal__cell"];
+      if (cell.dow === 0) classes.push("is-sun");
+      if (cell.dow === 6) classes.push("is-sat");
+      if (cell.isToday) classes.push("is-today");
+      if (people) classes.push("has-record");
+      if (cell.key === pickedDay) classes.push("is-selected");
+      grid.append(
         el(
-          "div",
-          { class: "detail-row__name" },
-          el("strong", {}, memberNameOf(record)),
-          record.checkIn && !record.checkOut ? el("span", { class: "pill pill--soon" }, "근무중") : null
-        ),
-        el(
-          "span",
-          { class: "detail-row__time" },
-          `${record.checkIn ? calc.timeHM(record.checkIn) : "출근 기록 없음"} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`
-        ),
-        record.memo ? el("span", { class: "detail-row__memo" }, record.memo) : null
-      ),
-      el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`),
-      canEdit() ? el("span", { class: "detail-row__chev", "aria-hidden": "true", html: "›" }) : null,
-    ];
-    return canEdit()
-      ? el(
           "button",
           {
-            class: "detail-row",
+            class: classes.join(" "),
             type: "button",
-            "aria-label": `${memberNameOf(record)} ${dayLabel(record.date)} 기록 수정`,
-            onclick: () => openEditRecord(record),
+            dataset: { day: cell.key },
+            "aria-pressed": cell.key === pickedDay ? "true" : "false",
+            "aria-label": `${cell.day}일 ${DOW_LABEL[cell.dow]}요일${people ? `, ${people}명` : ", 기록 없음"}`,
+            onclick: () => jumpToDay(cell.key),
           },
-          ...inner
+          el("span", { class: "site-cal__day" }, String(cell.day)),
+          people ? el("span", { class: "site-cal__count" }, String(people)) : null
         )
-      : el("div", { class: "detail-row detail-row--static" }, ...inner);
+      );
+    }
+    calGrid = grid;
+    return grid;
+  }
+
+  /** 달력에서 날짜를 누르면 그날 기록 묶음으로 이동합니다. */
+  function jumpToDay(dateKey) {
+    const target = detailWrap.querySelector(`.daygroup[data-day="${dateKey}"]`);
+    if (!target) {
+      toast(`${dayLabel(dateKey)}에는 기록이 없습니다.`);
+      return;
+    }
+    pickedDay = dateKey;
+    if (calGrid) {
+      for (const cell of calGrid.querySelectorAll(".site-cal__cell")) {
+        const on = cell.dataset.day === dateKey;
+        cell.classList.toggle("is-selected", on);
+        if (cell.dataset.day) cell.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    }
+    /* 어느 날짜로 이동했는지 한눈에 보이도록 그 날짜 머리글을 잠깐 표시합니다. */
+    const groupHead = target.querySelector(".daygroup__head");
+    if (groupHead) {
+      groupHead.classList.add("is-flash");
+      setTimeout(() => groupHead.classList.remove("is-flash"), 1300);
+    }
+    /* 위에 붙어 있는 앱 헤더(64px) 아래로 날짜 머리글이 오게 맞춥니다. */
+    const top = target.getBoundingClientRect().top + window.scrollY - 72;
+    window.scrollTo({ top: top < 0 ? 0 : top, behavior: "smooth" });
   }
 
   function drawSiteDetail() {
@@ -424,31 +488,40 @@ export async function renderSettle(root, ctx) {
     const head = el(
       "section",
       { class: "card site-detail__head" },
-      el("p", { class: "site-detail__kick" }, "현장 정산"),
-      el("h2", { class: "site-detail__title" }, name),
-      el("p", { class: "site-detail__period" }, monthSpanLabel(month)),
       el(
         "div",
-        { class: "site-detail__chips" },
-        el("span", { class: "site-detail__chip" }, `${summary.people}명`),
-        el("span", { class: "site-detail__chip" }, `${summary.days}일`),
-        el("span", { class: "site-detail__chip site-detail__chip--main" }, `${calc.fmtGongsu(summary.gongsu)}공수`),
-        seesWage()
-          ? el("span", { class: "site-detail__chip site-detail__chip--pay" }, `예상 ${calc.fmtWon(summary.pay)}`)
-          : null
+        { class: "site-detail__id" },
+        el("h2", { class: "site-detail__title" }, name),
+        el("p", { class: "site-detail__period" }, monthSpanLabel(month)),
+        el(
+          "div",
+          { class: "site-detail__chips" },
+          el("span", { class: "site-detail__chip" }, `${summary.people}명`),
+          el("span", { class: "site-detail__chip" }, `${summary.days}일`),
+          el("span", { class: "site-detail__chip site-detail__chip--main" }, `${calc.fmtGongsu(summary.gongsu)}공수`),
+          seesWage()
+            ? el("span", { class: "site-detail__chip site-detail__chip--pay" }, `예상 ${calc.fmtWon(summary.pay)}`)
+            : null
+        )
+      ),
+      el(
+        "div",
+        { class: "site-cal-block" },
+        siteCalendar(list),
+        list.length ? el("p", { class: "site-cal__hint" }, "숫자는 그날 인원 · 날짜를 누르면 이동") : null
       )
     );
 
     const recordsCard = el(
       "section",
-      { class: "card" },
+      { class: "card site-detail__records" },
       el(
         "div",
         { class: "card__head" },
         el("h3", { class: "card__title" }, `${Number(month.slice(5, 7))}월 기록`),
         el("span", { class: "muted small" }, `${list.length}건`)
       ),
-      canEdit() ? el("p", { class: "muted small" }, "기록을 누르면 출·퇴근 시각을 고칠 수 있습니다.") : null,
+      canEdit() ? el("p", { class: "muted small" }, "이름을 누르면 그 기록을 고칠 수 있습니다.") : null,
       groups.length
         ? el(
             "div",
@@ -456,20 +529,14 @@ export async function renderSettle(root, ctx) {
             groups.map((group) =>
               el(
                 "div",
-                { class: "daygroup" },
+                { class: "daygroup", dataset: { day: group.key } },
                 el(
                   "div",
                   { class: "daygroup__head" },
                   el("strong", { class: "daygroup__date" }, dayLabel(group.key)),
-                  el(
-                    "span",
-                    { class: "daygroup__sum" },
-                    `${new Set(group.records.filter((r) => r.checkIn).map((r) => r.uid || r.memberName || "?")).size}명 · ${calc.fmtGongsu(
-                      group.records.filter((r) => r.checkOut).reduce((sum, r) => sum + (r.gongsu || 0), 0)
-                    )}공수`
-                  )
+                  el("span", { class: "daygroup__sum" }, `${group.records.length}명`)
                 ),
-                group.records.map((record) => detailRow(record))
+                el("div", { class: "daynames" }, group.records.map((record) => dayName(record)))
               )
             )
           )
@@ -500,6 +567,7 @@ export async function renderSettle(root, ctx) {
   function openSiteDetail(key) {
     if (!key) return;
     openSiteKey = key;
+    pickedDay = "";
     /* 휴대폰 뒤로가기(제스처)로도 목록으로 돌아올 수 있게 한 칸 쌓아 둡니다. */
     try {
       history.pushState({ ...(history.state || {}), settleSite: key }, "");
@@ -513,6 +581,7 @@ export async function renderSettle(root, ctx) {
   function closeSiteDetail() {
     if (!openSiteKey) return;
     openSiteKey = null;
+    pickedDay = "";
     draw();
     if (history.state?.settleSite) {
       history.back();

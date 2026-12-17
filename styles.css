@@ -1543,41 +1543,40 @@ img.brand-mark--lg {
 }
 
 .site-detail__head {
-  gap: 4px;
+  gap: 10px;
 }
 
-.site-detail__kick {
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--green-500);
+.site-detail__id {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .site-detail__title {
-  font-size: 23px;
+  font-size: 21px;
   font-weight: 800;
   letter-spacing: -0.03em;
   word-break: keep-all;
 }
 
 .site-detail__period {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
 .site-detail__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 5px;
+  margin-top: 4px;
 }
 
 .site-detail__chip {
-  padding: 6px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: #f1f4f6;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1590,6 +1589,121 @@ img.brand-mark--lg {
 .site-detail__chip--pay {
   background: var(--ok-soft);
   color: var(--ok);
+}
+
+/* 현장 상세 달력 */
+.site-cal-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.site-cal {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px 2px;
+}
+
+.site-cal__dow {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.site-cal__dow.is-sun {
+  color: #c05a5a;
+}
+
+.site-cal__dow.is-sat {
+  color: #4a74b8;
+}
+
+.site-cal__cell {
+  height: 31px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.site-cal__cell.is-empty {
+  visibility: hidden;
+}
+
+.site-cal__day {
+  font-weight: 650;
+  line-height: 1.1;
+}
+
+.site-cal__cell.is-sun .site-cal__day {
+  color: #c05a5a;
+}
+
+.site-cal__cell.is-sat .site-cal__day {
+  color: #4a74b8;
+}
+
+.site-cal__cell.has-record {
+  background: var(--green-soft);
+}
+
+.site-cal__cell.has-record .site-cal__day {
+  color: var(--green-700);
+  font-weight: 750;
+}
+
+.site-cal__count {
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--green-500);
+}
+
+.site-cal__cell.is-today {
+  border-color: var(--green);
+}
+
+.site-cal__cell.is-today .site-cal__day {
+  color: var(--green);
+  font-weight: 850;
+}
+
+.site-cal__cell.is-selected {
+  background: var(--green);
+  border-color: var(--green);
+}
+
+.site-cal__cell.is-selected .site-cal__day,
+.site-cal__cell.is-selected.is-sun .site-cal__day,
+.site-cal__cell.is-selected.is-sat .site-cal__day {
+  color: #fff;
+}
+
+.site-cal__cell.is-selected .site-cal__count {
+  color: #cfe0d9;
+}
+
+.site-cal__hint {
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+/* 날짜별 이름 목록 (그날 들어간 사람만) */
+.site-detail__records {
+  gap: 8px;
 }
 
 .daygroups {
@@ -1611,7 +1725,7 @@ img.brand-mark--lg {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  padding: 13px 2px 5px;
+  padding: 11px 2px 3px;
   /* 스크롤해도 그 날짜가 위에 붙어 있어 어느 날 기록인지 잃지 않습니다. */
   position: sticky;
   top: 64px;
@@ -1631,64 +1745,39 @@ img.brand-mark--lg {
   font-variant-numeric: tabular-nums;
 }
 
-.detail-row {
+/* 달력에서 날짜를 눌러 이동했을 때 그 날짜 머리글을 잠깐 표시 */
+.daygroup__head.is-flash {
+  background: var(--green-soft);
+  border-radius: 8px;
+  transition: background 0.25s ease;
+}
+
+.daynames {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 2px;
-  border: none;
-  background: none;
-  text-align: left;
-  border-radius: 10px;
-}
-
-.detail-row + .detail-row {
-  border-top: 1px dashed var(--line);
-}
-
-.detail-row:active {
-  background: #f4f8f6;
-}
-
-.detail-row__main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.detail-row__name {
-  display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
-  font-size: 14px;
+  padding: 3px 2px 9px;
 }
 
-.detail-row__time {
-  font-size: 12.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+.dayname {
+  border: 1px solid var(--green-line);
+  background: #f5f9f7;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.25;
 }
 
-.detail-row__memo {
-  font-size: 11.5px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.dayname:active {
+  background: var(--green-soft);
 }
 
-.detail-row__chev {
-  flex: 0 0 auto;
-  font-size: 18px;
-  line-height: 1;
-  color: var(--muted);
-}
-
-.detail-row--static {
-  padding: 9px 2px;
+.dayname--static {
+  background: #f4f6f8;
+  border-color: var(--line);
+  color: var(--ink-soft);
 }
 
 /* ---------------- 모달 ---------------- */
