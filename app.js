@@ -28,6 +28,7 @@ export const state = {
   sites: [],
   tab: "attendance",
   teamSegment: "members",
+  settleGroupBy: "member",
   month: calc.thisMonthKey(),
   dataError: "",
 };

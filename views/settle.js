@@ -26,6 +26,8 @@ export async function renderSettle(root, ctx) {
   let filterUid = "all";
   let showEmptyMembers = false;
   let loadError = "";
+  /* 정산 보기: 팀원별(기존) ↔ 현장별(누가 어느 현장에 몇 일·몇 공수 들어갔는지) */
+  let groupBy = ctx.state.settleGroupBy === "site" ? "site" : "member";
 
   try {
     await ctx.reloadMembers();
@@ -64,11 +66,39 @@ export async function renderSettle(root, ctx) {
 
   const totalsCard = el("section", { class: "card summary-card" });
   const memberCard = el("section", { class: "card" });
+  const siteWrap = el("div", { class: "stack" });
+  const modeBar = el(
+    "div",
+    { class: "segmented", role: "tablist", "aria-label": "팀원별 / 현장별 정산" },
+    modeButton("member", "팀원별"),
+    modeButton("site", "현장별")
+  );
   const recordCard = el("section", { class: "card" });
-  root.replaceChildren(header, monthBar, totalsCard, memberCard, recordCard);
+  root.replaceChildren(header, monthBar, modeBar, totalsCard, memberCard, siteWrap, recordCard);
   if (loadError) root.prepend(el("div", { class: "inline-error" }, loadError));
 
   draw();
+
+  function modeButton(id, label) {
+    const active = groupBy === id;
+    return el(
+      "button",
+      {
+        class: `segmented__item ${active ? "is-active" : ""}`,
+        type: "button",
+        role: "tab",
+        "aria-selected": active ? "true" : "false",
+        onclick: () => {
+          if (groupBy === id) return;
+          groupBy = id;
+          ctx.state.settleGroupBy = id;
+          modeBar.replaceChildren(modeButton("member", "팀원별"), modeButton("site", "현장별"));
+          draw();
+        },
+      },
+      label
+    );
+  }
 
   async function shift(delta) {
     month = calc.shiftMonth(month, delta);
@@ -76,6 +106,7 @@ export async function renderSettle(root, ctx) {
     monthBar.children[1].textContent = calc.monthLabel(month);
     recordCard.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
     memberCard.replaceChildren();
+    siteWrap.replaceChildren();
     try {
       records = await data.listMonthRecords(month);
       loadError = "";
@@ -125,6 +156,115 @@ export async function renderSettle(root, ctx) {
     return rows;
   }
 
+  /* ---------------- 현장별 집계 ---------------- */
+
+  function memberNameOf(record) {
+    return ctx.members.find((m) => m.uid === record.uid)?.name || record.memberName || "(이름 없음)";
+  }
+
+  /** 이 달 기록을 현장별로 나누고, 현장 안에서 사람별 일수·공수를 모읍니다. */
+  function siteGroups() {
+    const groups = new Map();
+    for (const record of records) {
+      if (!record.checkIn) continue;
+      const key = record.siteId || "_none";
+      if (!groups.has(key)) {
+        groups.set(key, { key, name: record.siteName || "현장 미지정", records: [] });
+      }
+      groups.get(key).records.push(record);
+    }
+
+    const result = [];
+    for (const group of groups.values()) {
+      const byWorker = new Map();
+      for (const record of group.records) {
+        const key = record.uid || record.memberName || "?";
+        if (!byWorker.has(key)) byWorker.set(key, { uid: record.uid || "", name: memberNameOf(record), records: [] });
+        byWorker.get(key).records.push(record);
+      }
+      const workers = [...byWorker.values()]
+        .map((worker) => {
+          const member = ctx.members.find((m) => m.uid === worker.uid) || null;
+          const totalGongsu = worker.records.reduce((sum, r) => sum + (r.checkOut ? r.gongsu : 0), 0);
+          const wage = member?.dailyWage || DEFAULT_WAGE;
+          return {
+            uid: worker.uid,
+            name: worker.name,
+            member,
+            days: worker.records.filter((r) => r.checkOut).length,
+            totalGongsu,
+            wage,
+            pay: Math.round(totalGongsu * wage),
+            open: worker.records.some((r) => r.checkIn && !r.checkOut),
+          };
+        })
+        .sort((a, b) => b.totalGongsu - a.totalGongsu || a.name.localeCompare(b.name, "ko"));
+      result.push({
+        key: group.key,
+        name: group.name,
+        workers,
+        people: workers.length,
+        days: workers.reduce((sum, w) => sum + w.days, 0),
+        gongsu: workers.reduce((sum, w) => sum + w.totalGongsu, 0),
+        pay: workers.reduce((sum, w) => sum + w.pay, 0),
+      });
+    }
+    return result.sort((a, b) => b.gongsu - a.gongsu || a.name.localeCompare(b.name, "ko"));
+  }
+
+  /** 현장 카드 하나 — 현장 요약 + 사람별(몇 일·몇 공수) */
+  function siteCard(group) {
+    return el(
+      "section",
+      { class: "card" },
+      el(
+        "div",
+        { class: "card__head" },
+        el("h3", { class: "card__title" }, group.name),
+        el(
+          "span",
+          { class: "muted small" },
+          `${group.people}명 · ${group.days}일 · ${calc.fmtGongsu(group.gongsu)}공수`,
+          seesWage() ? ` · ${calc.fmtWon(group.pay)}` : ""
+        )
+      ),
+      el(
+        "div",
+        { class: "stack stack--tight" },
+        group.workers.map((worker) =>
+          el(
+            "button",
+            {
+              class: `settle-row ${filterUid === worker.uid ? "is-active" : ""}`,
+              type: "button",
+              title: `${worker.name} 기록만 보기`,
+              onclick: () => {
+                filterUid = filterUid === worker.uid ? "all" : worker.uid;
+                draw();
+              },
+            },
+            el(
+              "div",
+              { class: "settle-row__name" },
+              el("strong", {}, worker.name),
+              worker.open ? el("span", { class: "pill pill--soon" }, "근무중") : null
+            ),
+            el(
+              "div",
+              { class: "settle-row__figures" },
+              el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(worker.totalGongsu)}공수`),
+              el("span", { class: "settle-row__days" }, `${worker.days}일`),
+              seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(worker.pay)) : null
+            ),
+            seesWage()
+              ? el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(worker.wage)}`)
+              : null
+          )
+        )
+      )
+    );
+  }
+
   function draw() {
     monthBar.children[1].textContent = calc.monthLabel(month);
     const rows = memberRows();
@@ -167,7 +307,36 @@ export async function renderSettle(root, ctx) {
     /* 팀원별 */
     const visibleRows = showEmptyMembers ? rows : rows.filter((row) => row.records.length);
     const emptyCount = rows.filter((row) => !row.records.length).length;
-    memberCard.replaceChildren(
+
+    if (groupBy === "site") {
+      /* 현장별: 현장마다 누가 몇 일·몇 공수 들어갔는지 */
+      const groups = siteGroups();
+      memberCard.style.display = "none";
+      siteWrap.style.display = "";
+      memberCard.replaceChildren();
+      siteWrap.replaceChildren(
+        el(
+          "section",
+          { class: "card" },
+          el(
+            "div",
+            { class: "card__head" },
+            el("h3", { class: "card__title" }, `현장별 정산 · ${groups.length}곳`),
+            seesWage() ? el("button", { class: "text-btn", type: "button", onclick: exportSettlement }, "CSV") : null
+          ),
+          groups.length
+            ? el("p", { class: "muted small" }, "현장 이름 아래에 이 달 그 현장에 들어간 사람과 일수·공수가 표시됩니다. 사람을 누르면 아래 기록 목록이 그 사람만 표시됩니다.")
+            : null
+        ),
+        ...(groups.length
+          ? groups.map((group) => siteCard(group))
+          : [ui.emptyBlock(icons.calendar, "이 달 현장 기록이 없습니다", "출퇴근 기록에 현장이 지정되면 현장별로 나뉘어 보입니다.")])
+      );
+    } else {
+      memberCard.style.display = "";
+      siteWrap.style.display = "none";
+      siteWrap.replaceChildren();
+      memberCard.replaceChildren(
       el(
         "div",
         { class: "card__head" },
@@ -212,7 +381,8 @@ export async function renderSettle(root, ctx) {
             hiddenCountNote(emptyCount)
           )
         : ui.emptyBlock(icons.users, "팀원이 없습니다", "‘팀원’ 탭에서 먼저 명단을 등록하세요.")
-    );
+      );
+    }
 
     /* 기록 목록 */
     const filtered = filterUid === "all" ? records : records.filter((r) => r.uid === filterUid);
@@ -509,6 +679,27 @@ export async function renderSettle(root, ctx) {
 
   function exportSettlement() {
     const wageColumns = seesWage();
+    if (groupBy === "site") {
+      /* 현장별: 현장 → 사람 순서로 일수·공수(관리자는 일당·예상급여도) */
+      const rows = [
+        wageColumns
+          ? ["현장", "이름", "출근일수", "총공수", "일당", "예상급여"]
+          : ["현장", "이름", "출근일수", "총공수"],
+      ];
+      for (const group of siteGroups()) {
+        for (const worker of group.workers) {
+          const line = [group.name, worker.name, worker.days, calc.fmtGongsu(worker.totalGongsu)];
+          if (wageColumns) line.push(worker.wage, worker.pay);
+          rows.push(line);
+        }
+        const total = ["소계", `${group.people}명`, group.days, calc.fmtGongsu(group.gongsu)];
+        if (wageColumns) total.push("", group.pay);
+        rows.push(total);
+      }
+      ui.downloadText(`정산_현장별_${month}.csv`, ui.toCsv(rows));
+      toast("현장별 정산 CSV를 내려받았습니다.");
+      return;
+    }
     const rows = [
       wageColumns
         ? ["이름", "권한", "출근일수", "총공수", "일당", "예상급여", "비고"]
