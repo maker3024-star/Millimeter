@@ -47,7 +47,7 @@ export async function renderAttendance(root, ctx) {
       el(
         "div",
         { class: "inline-warn" },
-        `${calc.koDate(staleOpen.checkIn)} 기록에 퇴근 시간이 없습니다. 관리자에게 기록 수정을 요청해 주세요.`
+        `${calc.koDate(staleOpen.checkIn)} 기록에 퇴근 시간이 없습니다. 현장 팀장에게 기록 수정을 요청해 주세요.`
       )
     );
   }
