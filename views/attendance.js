@@ -6,6 +6,7 @@ import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
 import { getPosition, evaluatePosition } from "../lib/geo.js";
+import { sitesForMember } from "../lib/proximity.js";
 
 const { el, esc, icons, toast } = ui;
 const SITE_STORAGE_KEY = "mm-selected-site";
@@ -78,11 +79,14 @@ export async function renderAttendance(root, ctx) {
         { class: "status-metrics" },
         metric("예상 공수", `${calc.fmtGongsu(calc.splitWork(todayRecord.checkIn, new Date()).gongsu)}공수`),
         metric("출근 거리", todayRecord.checkInCoords.distance != null ? calc.fmtDistance(todayRecord.checkInCoords.distance) : "-")
-      ),
-      isBeforeWorkStart(today)
-        ? el("p", { class: "muted small" }, "08:00 이전 근무는 공수에 포함되지 않습니다. 08:00부터 1공수가 계산됩니다.")
-        : null
+      )
     );
+    // append(null)은 'null' 글자로 들어가므로 있을 때만 붙입니다.
+    if (isBeforeWorkStart(today)) {
+      statusCard.append(
+        el("p", { class: "muted small" }, "08:00 이전 근무는 공수에 포함되지 않습니다. 08:00부터 1공수가 계산됩니다.")
+      );
+    }
   } else if (done) {
     statusCard.append(
       el(
@@ -246,7 +250,7 @@ export async function renderAttendance(root, ctx) {
   const hint = el(
     "p",
     { class: "footnote" },
-    "위치는 출퇴근 버튼을 누른 순간에만 확인합니다. 앱이 꺼져 있을 때의 위치를 계속 추적하지 않습니다."
+    "위치는 출퇴근 버튼을 누를 때와 앱을 열 때 한 번 확인합니다. 근무지 500m 안에 있으면 출근 확인창이, 근무 중인 현장에서 500m 벗어나면 퇴근 확인창이 뜹니다. 앱이 꺼져 있을 때의 위치를 계속 추적하지 않습니다."
   );
   fragment.append(hint);
 
@@ -265,17 +269,6 @@ export async function renderAttendance(root, ctx) {
 }
 
 /* ---------------- 현장 필터 ---------------- */
-
-function sitesForMember(sites, uid, isAdmin) {
-  const today = calc.dayKey(new Date());
-  return sites.filter((site) => {
-    if (!site.active) return false;
-    if (site.endDate && site.endDate < today) return false;
-    if (isAdmin) return true;
-    if (!site.memberUids.length) return true; // 배정이 없으면 전체 공개
-    return site.memberUids.includes(uid);
-  });
-}
 
 function siteOptionLabel(site) {
   const bits = [site.name];

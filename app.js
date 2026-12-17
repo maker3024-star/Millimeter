@@ -6,6 +6,7 @@ import * as data from "./lib/data.js";
 import * as calc from "./lib/calc.js";
 import * as ui from "./lib/ui.js";
 import { renderAttendance } from "./views/attendance.js";
+import { maybeCheckProximity } from "./lib/proximity.js";
 import { renderRecords } from "./views/records.js";
 import { renderSites } from "./views/sites.js";
 import { renderTeam } from "./views/team.js";
@@ -906,6 +907,27 @@ async function checkMyStatus() {
 
 /* ---------------- 부트 ---------------- */
 
+/* 근접 자동 출퇴근 확인 (현장 500m)
+   앱을 열 때와 화면에 다시 올릴 때 한 번씩만 확인합니다.
+   확인창은 사용자가 ‘출근하기 / 퇴근하기’를 눌렀을 때만 기록하고,
+   권한이 없거나 위치를 못 잡으면 조용히 넘어갑니다. */
+let proximityTimer = null;
+
+function scheduleProximityCheck(delay = 800) {
+  if (!state.profile) return;
+  clearTimeout(proximityTimer);
+  proximityTimer = setTimeout(() => {
+    Promise.resolve(maybeCheckProximity({ state, refresh: context().refresh })).catch((error) =>
+      console.warn("[proximity]", error)
+    );
+  }, delay);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") scheduleProximityCheck(600);
+});
+window.addEventListener("focus", () => scheduleProximityCheck(600));
+
 async function bootAfterLogin() {
   try {
     await reloadAll();
@@ -914,6 +936,7 @@ async function bootAfterLogin() {
     state.dataError = data.errorMessage(error);
   }
   renderShell();
+  scheduleProximityCheck(1200);
   // 관리자에게 승인 대기 건수를 한 번 더 알려 줍니다(탭 배지와 함께).
   const pendingCount = state.pendingUsers?.length || 0;
   if (isAdmin() && pendingCount > 0) {
