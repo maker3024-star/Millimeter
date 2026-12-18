@@ -1,11 +1,15 @@
 /* =========================================================================
-   화면: 현장 관리 (관리자)
+   화면: 현장 관리 · 현장 현황
+   - 관리자: 현장 추가·수정·삭제, 모든 현장의 ‘모집중’ 토글
+   - 일반 팀원(현장 팀장 포함): 현장 현황만 보고, 자신이 팀장인 현장의 ‘모집중’만 토글
+     (현장 추가·수정·삭제는 관리자 전용이며, 다른 현장의 ‘모집중’은 잠김)
    ========================================================================= */
 
 import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as geo from "../lib/geo.js";
 import * as ui from "../lib/ui.js";
+import { canToggleRecruiting, isAdminUser } from "../lib/permissions.js";
 
 const { el, esc, icons, toast } = ui;
 
@@ -27,21 +31,35 @@ export async function renderSites(root, ctx) {
      (예전에는 새로 등록한 현장이 탭을 옮겨야 보였습니다.) */
   const sites = ctx.state?.sites || ctx.sites;
   const members = ctx.state?.members || ctx.members;
+  const admin = isAdminUser(ctx);
   const today = calc.dayKey(new Date());
 
-  /* 계정 문서의 leaderSiteIds(현장 팀장의 출퇴근 기록 목록 조회 규칙용)를 현장의 팀장과 맞춥니다. */
-  data.repairLeaderSiteIds(sites).catch(() => {});
+  /* 계정 문서의 leaderSiteIds(현장 팀장의 출퇴근 기록 목록 조회 규칙용)를 현장의 팀장과 맞춥니다. (관리자만 가능) */
+  if (admin) data.repairLeaderSiteIds(sites).catch(() => {});
 
   const header = el(
     "div",
     { class: "section-head" },
-    el("div", {}, el("h2", { class: "screen-title" }, "현장 관리"), el("p", { class: "screen-sub" }, `${sites.filter((s) => s.active).length}개 진행 현장`)),
     el(
-      "button",
-      { class: "btn btn--primary btn--sm btn--inline", type: "button", onclick: () => openSiteForm(null) },
-      el("span", { class: "btn__icon", html: icons.plus }),
-      "현장 추가"
-    )
+      "div",
+      {},
+      el("h2", { class: "screen-title" }, admin ? "현장 관리" : "현장 현황"),
+      el(
+        "p",
+        { class: "screen-sub" },
+        admin
+          ? `${sites.filter((s) => s.active).length}개 진행 현장`
+          : `${ctx.profile?.name || ""} 팀원 · 진행 현장 ${sites.filter((s) => s.active).length}곳`
+      )
+    ),
+    admin
+      ? el(
+          "button",
+          { class: "btn btn--primary btn--sm btn--inline", type: "button", onclick: () => openSiteForm(null) },
+          el("span", { class: "btn__icon", html: icons.plus }),
+          "현장 추가"
+        )
+      : null
   );
 
   const list = el("div", { class: "stack" });
@@ -54,6 +72,13 @@ export async function renderSites(root, ctx) {
     const assignedNames = site.memberUids
       .map((uid) => members.find((m) => m.uid === uid)?.name)
       .filter(Boolean);
+    const crewText = admin
+      ? assignedNames.length
+        ? `근무자: ${assignedNames.join(", ")}`
+        : "근무자: 전체 (배정 없음)"
+      : site.memberUids.length
+        ? `근무자: ${site.memberUids.length}명 배정`
+        : "근무자: 전체 (배정 없음)";
     const card = el(
       "article",
       { class: "card site-card" },
@@ -89,7 +114,7 @@ export async function renderSites(root, ctx) {
             site.leaderName || "미지정"
           )
         ),
-        el("p", { class: "site-card__crew" }, assignedNames.length ? `근무자: ${assignedNames.join(", ")}` : "근무자: 전체 (배정 없음)")
+        el("p", { class: "site-card__crew" }, crewText)
       ),
       el(
         "div",
@@ -104,24 +129,42 @@ export async function renderSites(root, ctx) {
                 "지도 보기"
               )
             : null,
-          recruitingButton(site)
+          recruitingButton(site, ctx)
         ),
-        el("button", { class: "text-btn", type: "button", onclick: () => openSiteForm(site) }, "수정"),
-        el(
-          "button",
-          { class: "text-btn text-btn--danger", type: "button", onclick: () => removeSite(site) },
-          "삭제"
-        )
+        admin
+          ? el("button", { class: "text-btn", type: "button", onclick: () => openSiteForm(site) }, "수정")
+          : null,
+        admin
+          ? el(
+              "button",
+              { class: "text-btn text-btn--danger", type: "button", onclick: () => removeSite(site) },
+              "삭제"
+            )
+          : null
       )
     );
     list.append(card);
   }
 
-  root.replaceChildren(header, list, el("p", { class: "footnote" }, "현장을 삭제해도 지난 출퇴근 기록은 현장명과 함께 그대로 남습니다."));
+  root.replaceChildren(
+    header,
+    list,
+    el(
+      "p",
+      { class: "footnote" },
+      admin
+        ? "현장을 삭제해도 지난 출퇴근 기록은 현장명과 함께 그대로 남습니다."
+        : "현장 추가·수정·삭제는 관리자만 할 수 있습니다. ‘모집중’은 그 현장의 팀장과 관리자만 바꿀 수 있습니다."
+    )
+  );
 
   /* ---------------- 현장 등록/수정 ---------------- */
 
   function openSiteForm(site) {
+    if (!admin) {
+      toast("현장 추가·수정은 관리자만 할 수 있습니다.", "error");
+      return;
+    }
     const isEdit = Boolean(site);
 
     /* 팀장 후보: 글 올리는 사람(현재 로그인 사용자) + 승인된 팀원 (+ 예전 현장의 팀장) */
@@ -465,6 +508,10 @@ export async function renderSites(root, ctx) {
   }
 
   async function removeSite(site) {
+    if (!admin) {
+      toast("현장 삭제는 관리자만 할 수 있습니다.", "error");
+      return;
+    }
     const ok = await ui.confirmDialog({
       title: "현장 삭제",
       message: `‘${site.name}’ 현장을 삭제할까요? 지난 출퇴근 기록은 그대로 남습니다.`,
@@ -815,48 +862,79 @@ export async function geocode(rawQuery) {
   return final.slice(0, 6);
 }
 
-/* 현장 카드의 ‘모집중’ 램프 토글 — 누르면 바로 Firestore(sites.recruiting)에 저장합니다. */
-function recruitingButton(site) {
+/* 현장 카드의 ‘모집중’ 램프 토글 — 누르면 바로 Firestore(sites.recruiting)에 저장합니다.
+   권한: 관리자와 그 현장의 팀장(leaderUid === 내 uid, 일반 팀원 포함)만.
+   권한이 없으면 잠금 표시(aria-disabled)로 두고, 눌러도 저장하지 않고 안내 토스트만 보여 줍니다. */
+const LOCK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>`;
+
+function recruitingLockedMessage(site) {
+  return `${site.leaderName ? `${site.leaderName} 팀장` : "이 현장의 팀장"}과 관리자만 ‘${site.name}’ 현장의 모집중을 바꿀 수 있습니다.`;
+}
+
+function recruitingButton(site, ctx) {
   const on = site.recruiting === true;
+  const allowed = canToggleRecruiting(ctx, site);
   const button = el(
     "button",
     {
-      class: `lamp-toggle ${on ? "is-on" : ""}`,
+      class: `lamp-toggle ${on ? "is-on" : ""} ${allowed ? "" : "is-locked"}`.trim(),
       type: "button",
       role: "switch",
       "aria-checked": on ? "true" : "false",
-      "aria-label": `${site.name} 모집중 ${on ? "켜짐" : "꺼짐"}`,
-      title: on ? "모집중 — 누르면 모집 완료로 끕니다" : "모집 완료 — 누르면 모집중으로 켭니다",
+      "aria-disabled": allowed ? null : "true",
+      "aria-label": `${site.name} 모집중 ${on ? "켜짐" : "꺼짐"}${allowed ? "" : " (잠김)"}`,
+      "data-site-id": site.id,
+      title: allowed
+        ? on
+          ? "모집중 — 누르면 모집 완료로 끕니다"
+          : "모집 완료 — 누르면 모집중으로 켭니다"
+        : "이 현장의 팀장과 관리자만 모집중 상태를 바꿀 수 있습니다",
     },
+    allowed ? null : el("span", { class: "lamp-toggle__lock", html: LOCK_ICON, "aria-hidden": "true" }),
     el("span", { class: "lamp-toggle__lamp", "aria-hidden": "true" }),
     "모집중"
   );
-  button.addEventListener("click", () => toggleRecruiting(site, button));
+  button.addEventListener("click", () => {
+    if (!canToggleRecruiting(ctx, site)) {
+      toast(recruitingLockedMessage(site), "error");
+      return;
+    }
+    toggleRecruiting(site, button, ctx);
+  });
   return button;
 }
 
-function applyRecruitingButton(button, site) {
+function applyRecruitingButton(button, site, ctx) {
   const on = site.recruiting === true;
+  const allowed = canToggleRecruiting(ctx, site);
   button.classList.toggle("is-on", on);
   button.setAttribute("aria-checked", on ? "true" : "false");
-  button.setAttribute("aria-label", `${site.name} 모집중 ${on ? "켜짐" : "꺼짐"}`);
-  button.title = on ? "모집중 — 누르면 모집 완료로 끕니다" : "모집 완료 — 누르면 모집중으로 켭니다";
+  button.setAttribute("aria-label", `${site.name} 모집중 ${on ? "켜짐" : "꺼짐"}${allowed ? "" : " (잠김)"}`);
+  button.title = allowed
+    ? on
+      ? "모집중 — 누르면 모집 완료로 끕니다"
+      : "모집 완료 — 누르면 모집중으로 켭니다"
+    : "이 현장의 팀장과 관리자만 모집중 상태를 바꿀 수 있습니다";
 }
 
-async function toggleRecruiting(site, button) {
+async function toggleRecruiting(site, button, ctx) {
   if (button.dataset.busy === "true") return;
+  if (!canToggleRecruiting(ctx, site)) {
+    toast(recruitingLockedMessage(site), "error");
+    return;
+  }
   const before = site.recruiting === true;
   const next = !before;
   /* 화면에 먼저 반영하고, 저장이 실패하면 되돌립니다. */
   site.recruiting = next;
-  applyRecruitingButton(button, site);
+  applyRecruitingButton(button, site, ctx);
   button.dataset.busy = "true";
   try {
     await data.setSiteRecruiting(site.id, next);
     toast(next ? `‘${site.name}’ 현장을 모집중으로 켰습니다.` : `‘${site.name}’ 현장 모집을 마쳤습니다.`);
   } catch (error) {
     site.recruiting = before;
-    applyRecruitingButton(button, site);
+    applyRecruitingButton(button, site, ctx);
     toast(data.errorMessage(error), "error");
   } finally {
     delete button.dataset.busy;

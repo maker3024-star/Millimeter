@@ -10,6 +10,7 @@
 import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
+import { canToggleJobSeeking } from "../lib/permissions.js";
 import { SEED_MEMBERS_CSV } from "../firebase-config.js";
 
 const { el, esc, icons, toast } = ui;
@@ -503,7 +504,7 @@ export async function renderTeam(root, ctx) {
             "div",
             { class: "member-card__name-row" },
             el("strong", {}, member.name, isMe ? el("span", { class: "muted small" }, " (나)") : null),
-            seesWage() ? jobSeekingButton(member) : null
+            canToggleJobSeeking(ctx, member.uid) ? jobSeekingButton(member) : null
           ),
           el("span", { class: "muted small" }, member.email || "이메일 없음")
         ),
@@ -545,24 +546,35 @@ export async function renderTeam(root, ctx) {
 
   /* ---------------- 추가/수정 폼 ---------------- */
 
-  /* 팀원 카드 이름 옆 ‘구직중’ 램프 토글 — 누르면 바로 Firestore(users.jobSeeking)에 저장합니다. */
+  /* 팀원 카드 이름 옆 ‘구직중’ 램프 토글 — 누르면 바로 Firestore(users.jobSeeking)에 저장합니다.
+     권한: 본인과 관리자만 (관리자 화면인 ‘팀원’ 탭에서는 모든 팀원 카드에 표시). */
   function jobSeekingButton(member) {
     const on = member.jobSeeking === true;
+    const allowed = canToggleJobSeeking(ctx, member.uid);
     const button = el(
       "button",
       {
-        class: `lamp-toggle lamp-toggle--sm ${on ? "is-on" : ""}`,
+        class: `lamp-toggle lamp-toggle--sm ${on ? "is-on" : ""} ${allowed ? "" : "is-locked"}`.trim(),
         type: "button",
         role: "switch",
         "aria-checked": on ? "true" : "false",
+        "aria-disabled": allowed ? null : "true",
         "aria-label": `${member.name} 구직중 ${on ? "켜짐" : "꺼짐"}`,
-        title: on ? "구직중 — 누르면 끕니다" : "구직중 아님 — 누르면 빨간불을 켭니다",
+        title: allowed
+          ? on
+            ? "구직중 — 누르면 끕니다"
+            : "구직중 아님 — 누르면 빨간불을 켭니다"
+          : "구직중 표시는 본인과 관리자만 바꿀 수 있습니다",
       },
       el("span", { class: "lamp-toggle__lamp", "aria-hidden": "true" }),
       "구직중"
     );
     button.addEventListener("click", (event) => {
       event.stopPropagation();
+      if (!canToggleJobSeeking(ctx, member.uid)) {
+        toast("구직중 표시는 본인과 관리자만 바꿀 수 있습니다.", "error");
+        return;
+      }
       toggleJobSeeking(member, button);
     });
     return button;
@@ -578,6 +590,10 @@ export async function renderTeam(root, ctx) {
 
   async function toggleJobSeeking(member, button) {
     if (button.dataset.busy === "true") return;
+    if (!canToggleJobSeeking(ctx, member.uid)) {
+      toast("구직중 표시는 본인과 관리자만 바꿀 수 있습니다.", "error");
+      return;
+    }
     const before = member.jobSeeking === true;
     const next = !before;
     /* 화면에 먼저 반영하고, 저장이 실패하면 되돌립니다. */

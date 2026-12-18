@@ -7,6 +7,7 @@
 import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
+import { canToggleJobSeeking } from "../lib/permissions.js";
 
 const { el, esc, icons, toast } = ui;
 
@@ -33,6 +34,58 @@ export async function renderProfile(root, ctx) {
       : null
   );
 
+  /* 본인 ‘구직중’ 토글 — 본인과 관리자만 켜고 끌 수 있습니다 (users/{myUid}.jobSeeking). */
+  let jobSeeking = profile.jobSeeking === true;
+  const jobSeekingAllowed = canToggleJobSeeking(ctx, profile.uid);
+  const jobSeekingButton = el(
+    "button",
+    {
+      class: `lamp-toggle ${jobSeeking ? "is-on" : ""} ${jobSeekingAllowed ? "" : "is-locked"}`.trim(),
+      type: "button",
+      role: "switch",
+      "aria-checked": jobSeeking ? "true" : "false",
+      "aria-disabled": jobSeekingAllowed ? null : "true",
+      "aria-label": `내 구직중 ${jobSeeking ? "켜짐" : "꺼짐"}`,
+      title: jobSeeking ? "구직중 — 누르면 끕니다" : "구직중 아님 — 누르면 빨간불을 켭니다",
+      "data-role": "my-jobseeking",
+    },
+    el("span", { class: "lamp-toggle__lamp", "aria-hidden": "true" }),
+    "구직중"
+  );
+
+  const applyJobSeekingButton = () => {
+    jobSeekingButton.classList.toggle("is-on", jobSeeking);
+    jobSeekingButton.setAttribute("aria-checked", jobSeeking ? "true" : "false");
+    jobSeekingButton.setAttribute("aria-label", `내 구직중 ${jobSeeking ? "켜짐" : "꺼짐"}`);
+    jobSeekingButton.title = jobSeeking ? "구직중 — 누르면 끕니다" : "구직중 아님 — 누르면 빨간불을 켭니다";
+  };
+
+  jobSeekingButton.addEventListener("click", async () => {
+    if (jobSeekingButton.dataset.busy === "true") return;
+    if (!canToggleJobSeeking(ctx, profile.uid)) {
+      toast("구직중 표시는 본인과 관리자만 바꿀 수 있습니다.", "error");
+      return;
+    }
+    const before = jobSeeking;
+    const next = !before;
+    /* 화면에 먼저 반영하고, 저장이 실패하면 되돌립니다. */
+    jobSeeking = next;
+    applyJobSeekingButton();
+    ctx.patchProfile?.({ jobSeeking: next });
+    jobSeekingButton.dataset.busy = "true";
+    try {
+      await data.setMemberJobSeeking(profile.uid, next);
+      toast(next ? "구직중으로 표시했습니다. 팀원 카드에 빨간불이 켜집니다." : "구직중 표시를 껐습니다.");
+    } catch (error) {
+      jobSeeking = before;
+      applyJobSeekingButton();
+      ctx.patchProfile?.({ jobSeeking: before });
+      toast(data.errorMessage(error), "error");
+    } finally {
+      delete jobSeekingButton.dataset.busy;
+    }
+  });
+
   const summaryCard = el(
     "section",
     { class: "card profile-card" },
@@ -44,7 +97,18 @@ export async function renderProfile(root, ctx) {
       el("p", { class: "muted" }, profile.email || "이메일 없음"),
       el("span", { class: `pill ${profile.role === "admin" ? "pill--admin" : "pill--member"}` }, profile.role === "admin" ? "관리자" : "일반 팀원")
     ),
-    el("dl", { class: "kv kv--plain" }, kv("일당", calc.fmtWon(profile.dailyWage)), kv("권한", profile.role === "admin" ? "전체 관리" : "본인 기록만"))
+    el("dl", { class: "kv kv--plain" }, kv("일당", calc.fmtWon(profile.dailyWage)), kv("권한", profile.role === "admin" ? "전체 관리" : "본인 기록만")),
+    el(
+      "div",
+      { class: "profile-jobseeking" },
+      el(
+        "div",
+        { class: "profile-jobseeking__text" },
+        el("span", { class: "field__label" }, "구직중 표시"),
+        el("span", { class: "muted small" }, "켜면 팀원 카드 이름 옆에 빨간불이 표시됩니다.")
+      ),
+      jobSeekingButton
+    )
   );
 
   const form = el("form", { class: "card" });
