@@ -624,8 +624,35 @@ export async function renderSettle(root, ctx) {
     return result.sort((a, b) => b.gongsu - a.gongsu || a.name.localeCompare(b.name, "ko"));
   }
 
-  /** 현장 카드 하나 — 현장 요약 + 합산 내역 + 사람별(몇 일·몇 공수). 제목을 누르면 현장 상세 페이지가 열립니다. */
+  /** 현장 카드 하나 — 현장명·요약(인원·일수·공수·› 버튼)과 합산 내역(기본 인건비·반장 수당·현장 총 합산)만 보여 줍니다.
+   *  사람별 세부내역(일당·계좌·복사·ⓘ 정보)은 카드(제목·› 버튼·합산 내역)를 눌러 들어간 현장 상세 페이지에 있습니다. */
   function siteCard(group) {
+    const open = () => openSiteDetail(group.key);
+    const payBlock = payBreakdownBlock({
+      basicPay: group.basicPay,
+      allowance: group.allowance,
+      totalPay: group.totalPay,
+      leaderSub: leaderSubText(
+        group.key,
+        group.workers.map((worker) => ({ name: worker.name, days: worker.leaderDays })),
+        group.leaderDays
+      ),
+      totalLabel: "현장 총 합산",
+      extraClass: "settle-pay--site",
+    });
+    if (payBlock) {
+      payBlock.classList.add("settle-pay--tap");
+      payBlock.setAttribute("role", "button");
+      payBlock.setAttribute("tabindex", "0");
+      payBlock.setAttribute("aria-label", `${group.name} 상세 보기`);
+      payBlock.addEventListener("click", open);
+      payBlock.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          open();
+        }
+      });
+    }
     return el(
       "section",
       { class: "card" },
@@ -635,7 +662,7 @@ export async function renderSettle(root, ctx) {
           class: "site-open",
           type: "button",
           "aria-label": `${group.name} 상세 보기`,
-          onclick: () => openSiteDetail(group.key),
+          onclick: open,
         },
         el(
           "span",
@@ -649,43 +676,7 @@ export async function renderSettle(root, ctx) {
         ),
         el("span", { class: "site-open__chev", "aria-hidden": "true", html: icons.chevronRight })
       ),
-      payBreakdownBlock({
-        basicPay: group.basicPay,
-        allowance: group.allowance,
-        totalPay: group.totalPay,
-        leaderSub: leaderSubText(
-          group.key,
-          group.workers.map((worker) => ({ name: worker.name, days: worker.leaderDays })),
-          group.leaderDays
-        ),
-        totalLabel: "현장 총 합산",
-        extraClass: "settle-pay--site",
-      }),
-      el(
-        "div",
-        { class: "stack stack--tight" },
-        group.workers.map((worker) =>
-          memberSettleRow({
-            member: worker.member,
-            name: worker.name,
-            days: worker.days,
-            totalGongsu: worker.totalGongsu,
-            wage: worker.wage,
-            basicPay: worker.basicPay,
-            leaderDays: worker.leaderDays,
-            allowance: worker.allowance,
-            totalPay: worker.totalPay,
-            open: worker.open,
-            active: filterUid === worker.uid,
-            selectTitle: `${worker.name} 기록만 보기`,
-            onSelect: () => {
-              filterUid = filterUid === worker.uid ? "all" : worker.uid;
-              draw();
-            },
-            siteInfo: { name: group.name, days: worker.days, totalGongsu: worker.totalGongsu, totalPay: worker.totalPay },
-          })
-        )
-      )
+      payBlock
     );
   }
 
@@ -1373,8 +1364,8 @@ export async function renderSettle(root, ctx) {
                 "p",
                 { class: "muted small settle-guide" },
                 seesWage()
-                  ? "현장을 누르면 달력과 기간별 출석부가 열립니다. 이름을 누르면 그 사람 기록만 보고, 일당 옆 ‘정보’를 누르면 팀원 정보가 열립니다."
-                  : "현장을 누르면 달력과 기간별 출석부가 열립니다."
+                  ? "현장을 누르면 달력·기간별 출석부와 팀원별 세부내역(일당·계좌·정보)이 열립니다."
+                  : "현장을 누르면 달력·기간별 출석부와 팀원별 세부내역이 열립니다."
               )
             : null
         ),

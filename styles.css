@@ -1929,6 +1929,16 @@ img.brand-mark--lg {
   background: #f7faf9;
 }
 
+/* 현장 카드의 합산 내역도 눌러서 상세로 들어갈 수 있습니다 */
+.settle-pay--tap {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settle-pay--tap:active {
+  background: var(--green-soft);
+}
+
 /* 현장 카드 제목 = 상세 페이지로 가는 버튼 */
 .site-open {
   display: flex;
