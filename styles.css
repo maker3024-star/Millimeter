@@ -860,6 +860,11 @@ img.brand-mark--lg {
   color: var(--warn);
 }
 
+.pill--leader {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
 /* ---------------- 현장 ---------------- */
 
 .site-card {
@@ -1514,9 +1519,17 @@ img.brand-mark--lg {
 
 .settle-row__name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 3px 6px;
+  min-width: 0;
   font-size: 14.5px;
+}
+
+/* 이름은 글자 중간에서 줄바꿈되지 않게 (배지가 많으면 배지만 다음 줄로) */
+.settle-row__name strong {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .settle-row__figures {
@@ -1542,6 +1555,91 @@ img.brand-mark--lg {
   grid-column: 1 / -1;
   font-size: 11.5px;
   color: var(--muted);
+}
+
+/* 팀장 근무 이력이 있는 카드의 합산 계산 줄 */
+.settle-row__calc {
+  color: var(--green-500);
+  font-weight: 650;
+  line-height: 1.45;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* 정산 합산 내역 — 기본 인건비 · 반장 수당 · 총 합산 (관리자만) */
+.settle-pay {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #f7faf9;
+}
+
+.settle-pay__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.settle-pay__label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+  color: var(--ink-soft);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.settle-pay__sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.settle-pay__value {
+  flex: 0 0 auto;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.settle-pay__row--total {
+  margin-top: 1px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.settle-pay__row--total .settle-pay__label {
+  font-weight: 750;
+  color: var(--ink);
+}
+
+.settle-pay__row--total .settle-pay__value {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--green);
+}
+
+/* 상단 전체 합산 내역 — 요약 카드 안에서 점선으로 구분 */
+.settle-pay--total {
+  padding: 10px 0 0;
+  border: none;
+  border-top: 1px dashed var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+}
+
+/* 현장 카드·현장 상세의 합산 내역 */
+.settle-pay--site,
+.settle-pay--detail {
+  background: #f7faf9;
 }
 
 /* 현장 카드 제목 = 상세 페이지로 가는 버튼 */

@@ -27,7 +27,42 @@ export async function renderSettle(root, ctx) {
   const leaderTextOf = (siteId) => {
     const site = findSite(ctx.sites, siteId);
     if (!site || !site.leaderUid) return "미지정";
-    return site.leaderName || "지정됨";
+    return site.leaderName || ctx.members.find((m) => m.uid === site.leaderUid)?.name || "지정됨";
+  };
+
+  /* 기록마다 반장(현장 팀장) 수당 대상 여부를 붙입니다 — 현장 문서의 leaderUid 기준. */
+  const withAllowance = (list) => {
+    if (typeof data.annotateLeaderAllowance === "function") return data.annotateLeaderAllowance(list, ctx.sites);
+    return (list || []).map((record) => {
+      const leaderWork = calc.isLeaderWorkRecord(record, ctx.sites);
+      return { ...record, leaderWork, leaderAllowance: leaderWork ? calc.LEADER_ALLOWANCE : 0 };
+    });
+  };
+
+  /* 정산 금액 한 줄 (관리자만) */
+  const payRow = (label, sub, amount, extraClass = "") =>
+    el(
+      "div",
+      { class: `settle-pay__row ${extraClass}`.trim() },
+      el(
+        "span",
+        { class: "settle-pay__label" },
+        label,
+        sub ? el("span", { class: "settle-pay__sub" }, sub) : null
+      ),
+      el("strong", { class: "settle-pay__value" }, calc.fmtWon(amount))
+    );
+
+  /** 기본 인건비 · 반장 수당 · 총 합산 내역 (관리자만 보입니다) */
+  const payBreakdownBlock = ({ basicPay, allowance, totalPay, leaderLabel = "반장 수당", leaderSub = "", totalLabel = "총 합산 인건비", extraClass = "" }) => {
+    if (!seesWage()) return null;
+    return el(
+      "div",
+      { class: `settle-pay ${extraClass}`.trim() },
+      payRow("기본 인건비", "", basicPay),
+      payRow(leaderLabel, leaderSub, allowance),
+      payRow(totalLabel, "", totalPay, "settle-pay__row--total")
+    );
   };
 
   root.replaceChildren(ui.loadingBlock("정산 자료를 불러오는 중…"));
@@ -53,7 +88,9 @@ export async function renderSettle(root, ctx) {
 
   try {
     await ctx.reloadMembers();
-    records = await data.listMonthRecords(month);
+    /* 반장 수당은 현장 문서의 leaderUid 로 정해지므로 현장 목록도 새로 읽습니다. */
+    if (typeof ctx.reloadSites === "function") await ctx.reloadSites().catch(() => {});
+    records = withAllowance(await data.listMonthRecords(month));
   } catch (error) {
     loadError = data.errorMessage(error);
   }
@@ -66,7 +103,7 @@ export async function renderSettle(root, ctx) {
       "div",
       {},
       el("h2", { class: "screen-title" }, "정산 · 기록 관리"),
-      el("p", { class: "screen-sub" }, seesWage() ? "월별 공수와 예상 급여" : "월별 공수")
+      el("p", { class: "screen-sub" }, seesWage() ? "월별 공수와 인건비 합산" : "월별 공수")
     ),
     seesWage()
       ? el(
@@ -154,7 +191,7 @@ export async function renderSettle(root, ctx) {
     memberCard.replaceChildren();
     siteWrap.replaceChildren();
     try {
-      records = await data.listMonthRecords(month);
+      records = withAllowance(await data.listMonthRecords(month));
       loadError = "";
     } catch (error) {
       loadError = data.errorMessage(error);
@@ -163,17 +200,23 @@ export async function renderSettle(root, ctx) {
     draw();
   }
 
+  /** 반장 수당 대상 일수 (그 사람 기록 가운데 자신이 팀장인 현장의 근무일) */
+  function leaderDaysOf(own) {
+    return own.filter((r) => r.leaderWork).length;
+  }
+
   function memberRows() {
     const members = ctx.members;
     const rows = members.map((member) => {
       const own = records.filter((r) => r.uid === member.uid && r.checkIn);
       const totalGongsu = own.reduce((sum, r) => sum + (r.checkOut ? r.gongsu : 0), 0);
+      const basic = Math.round(totalGongsu * (member.dailyWage || DEFAULT_WAGE));
       return {
         member,
         records: own,
         days: own.filter((r) => r.checkOut).length,
         totalGongsu,
-        pay: Math.round(totalGongsu * (member.dailyWage || DEFAULT_WAGE)),
+        ...calc.payWithAllowance(basic, leaderDaysOf(own)),
         open: own.some((r) => r.checkIn && !r.checkOut),
       };
     });
@@ -188,12 +231,13 @@ export async function renderSettle(root, ctx) {
       }
       for (const [uid, own] of grouped) {
         const totalGongsu = own.reduce((sum, r) => sum + (r.checkOut ? r.gongsu : 0), 0);
+        const basic = Math.round(totalGongsu * DEFAULT_WAGE);
         rows.push({
           member: { uid, name: own[0].memberName || "(이름 없음)", dailyWage: DEFAULT_WAGE, role: "member", email: own[0].memberEmail || "" },
           records: own,
           days: own.filter((r) => r.checkOut).length,
           totalGongsu,
-          pay: Math.round(totalGongsu * DEFAULT_WAGE),
+          ...calc.payWithAllowance(basic, leaderDaysOf(own)),
           open: false,
           orphan: true,
         });
@@ -233,6 +277,7 @@ export async function renderSettle(root, ctx) {
           const member = ctx.members.find((m) => m.uid === worker.uid) || null;
           const totalGongsu = worker.records.reduce((sum, r) => sum + (r.checkOut ? r.gongsu : 0), 0);
           const wage = member?.dailyWage || DEFAULT_WAGE;
+          const basic = Math.round(totalGongsu * wage);
           return {
             uid: worker.uid,
             name: worker.name,
@@ -240,25 +285,32 @@ export async function renderSettle(root, ctx) {
             days: worker.records.filter((r) => r.checkOut).length,
             totalGongsu,
             wage,
-            pay: Math.round(totalGongsu * wage),
+            ...calc.payWithAllowance(basic, leaderDaysOf(worker.records)),
             open: worker.records.some((r) => r.checkIn && !r.checkOut),
           };
         })
         .sort((a, b) => b.totalGongsu - a.totalGongsu || a.name.localeCompare(b.name, "ko"));
+      const basicPay = workers.reduce((sum, w) => sum + w.basicPay, 0);
+      const leaderDays = workers.reduce((sum, w) => sum + w.leaderDays, 0);
+      const allowance = workers.reduce((sum, w) => sum + w.allowance, 0);
       result.push({
         key: group.key,
         name: group.name,
+        leaderName: leaderTextOf(group.key),
         workers,
         people: workers.length,
         days: workers.reduce((sum, w) => sum + w.days, 0),
         gongsu: workers.reduce((sum, w) => sum + w.totalGongsu, 0),
-        pay: workers.reduce((sum, w) => sum + w.pay, 0),
+        basicPay,
+        leaderDays,
+        allowance,
+        totalPay: basicPay + allowance,
       });
     }
     return result.sort((a, b) => b.gongsu - a.gongsu || a.name.localeCompare(b.name, "ko"));
   }
 
-  /** 현장 카드 하나 — 현장 요약 + 사람별(몇 일·몇 공수). 제목을 누르면 현장 상세 페이지가 열립니다. */
+  /** 현장 카드 하나 — 현장 요약 + 합산 내역 + 사람별(몇 일·몇 공수). 제목을 누르면 현장 상세 페이지가 열립니다. */
   function siteCard(group) {
     return el(
       "section",
@@ -278,12 +330,19 @@ export async function renderSettle(root, ctx) {
           el(
             "span",
             { class: "site-open__meta" },
-            `${group.people}명 · ${group.days}일 · ${calc.fmtGongsu(group.gongsu)}공수`,
-            seesWage() ? ` · ${calc.fmtWon(group.pay)}` : ""
+            `${group.people}명 · ${group.days}일 · ${calc.fmtGongsu(group.gongsu)}공수`
           )
         ),
         el("span", { class: "site-open__chev", "aria-hidden": "true", html: icons.chevronRight })
       ),
+      payBreakdownBlock({
+        basicPay: group.basicPay,
+        allowance: group.allowance,
+        totalPay: group.totalPay,
+        leaderSub: `${group.leaderName} · ${group.leaderDays}일 × 12만 원`,
+        totalLabel: "현장 총 합산",
+        extraClass: "settle-pay--site",
+      }),
       el(
         "div",
         { class: "stack stack--tight" },
@@ -303,6 +362,7 @@ export async function renderSettle(root, ctx) {
               "div",
               { class: "settle-row__name" },
               el("strong", {}, worker.name),
+              seesWage() && worker.leaderDays > 0 ? el("span", { class: "pill pill--leader" }, "반장") : null,
               worker.open ? el("span", { class: "pill pill--soon" }, "근무중") : null
             ),
             el(
@@ -310,10 +370,16 @@ export async function renderSettle(root, ctx) {
               { class: "settle-row__figures" },
               el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(worker.totalGongsu)}공수`),
               el("span", { class: "settle-row__days" }, `${worker.days}일`),
-              seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(worker.pay)) : null
+              seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(worker.totalPay)) : null
             ),
             seesWage()
-              ? el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(worker.wage)}`)
+              ? worker.leaderDays > 0
+                ? el(
+                    "span",
+                    { class: "settle-row__hint settle-row__calc" },
+                    `기본 급여 ${calc.fmtWon(worker.basicPay)} + 반장 수당(${worker.leaderDays}일) ${calc.fmtWon(worker.allowance)} = 합산 ${calc.fmtWon(worker.totalPay)}`
+                  )
+                : el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(worker.wage)}`)
               : null
           )
         )
@@ -361,12 +427,19 @@ export async function renderSettle(root, ctx) {
       if (!byWorker.has(key)) byWorker.set(key, { uid: record.uid || "", gongsu: 0 });
       byWorker.get(key).gongsu += record.gongsu || 0;
     }
-    let pay = 0;
+    let basicPay = 0;
     for (const worker of byWorker.values()) {
       const member = ctx.members.find((m) => m.uid === worker.uid) || null;
-      pay += Math.round(worker.gongsu * (member?.dailyWage || DEFAULT_WAGE));
+      basicPay += Math.round(worker.gongsu * (member?.dailyWage || DEFAULT_WAGE));
     }
-    return { people, days: closed.length, gongsu, pay };
+    const leaderDays = leaderDaysOf(closed);
+    return {
+      people,
+      days: closed.length,
+      gongsu,
+      leaderName: leaderTextOf(openSiteKey),
+      ...calc.payWithAllowance(basicPay, leaderDays),
+    };
   }
 
   /** 날짜별 묶음 (기록이 없는 날은 빈 행을 만들지 않습니다) */
@@ -602,14 +675,22 @@ export async function renderSettle(root, ctx) {
           el("span", { class: "site-detail__chip" }, `${summary.days}일`),
           el("span", { class: "site-detail__chip site-detail__chip--main" }, `${calc.fmtGongsu(summary.gongsu)}공수`),
           seesWage()
-            ? el("span", { class: "site-detail__chip site-detail__chip--pay" }, `예상 ${calc.fmtWon(summary.pay)}`)
+            ? el("span", { class: "site-detail__chip site-detail__chip--pay" }, `총 합산 ${calc.fmtWon(summary.totalPay)}`)
             : null
         ),
         el(
           "p",
           { class: "muted small site-detail__leader" },
           `팀장 ${leaderTextOf(openSiteKey)} · 기록 수정은 이 현장의 팀장만 할 수 있습니다.`
-        )
+        ),
+        payBreakdownBlock({
+          basicPay: summary.basicPay,
+          allowance: summary.allowance,
+          totalPay: summary.totalPay,
+          leaderSub: `${summary.leaderName} · ${summary.leaderDays}일 × 12만 원`,
+          totalLabel: "현장 총 합산",
+          extraClass: "settle-pay--detail",
+        })
       ),
       el(
         "div",
@@ -823,10 +904,11 @@ export async function renderSettle(root, ctx) {
     }
   }
 
-  /** 현장 하나의 이 달 기록을 CSV로 (일당·예상급여는 관리자만) */
+  /** 현장 하나의 이 달 기록을 CSV로 (일당·기본 인건비·반장 수당·합산은 관리자만) */
   function exportSiteSettlement(key, name) {
     const list = siteRecords(key);
     const summary = siteSummary(list);
+    const wageColumns = seesWage();
     const rows = [
       ["현장", name],
       ["기간", monthSpanLabel(month)],
@@ -834,17 +916,29 @@ export async function renderSettle(root, ctx) {
       ["일수", `${summary.days}일`],
       ["총공수", calc.fmtGongsu(summary.gongsu)],
     ];
-    if (seesWage()) rows.push(["예상금액", summary.pay]);
-    rows.push([], ["상세 기록"], ["날짜", "이름", "출근", "퇴근", "공수", "메모"]);
+    if (wageColumns) {
+      rows.push(["기본 인건비", summary.basicPay]);
+      rows.push([`반장 수당 (${summary.leaderName} · ${summary.leaderDays}일 × 12만 원)`, summary.allowance]);
+      rows.push(["현장 총 합산", summary.totalPay]);
+    }
+    rows.push(
+      [],
+      ["상세 기록"],
+      wageColumns
+        ? ["날짜", "이름", "출근", "퇴근", "공수", "반장 수당", "메모"]
+        : ["날짜", "이름", "출근", "퇴근", "공수", "메모"]
+    );
     for (const record of list) {
-      rows.push([
+      const line = [
         record.date || calc.dayKey(record.checkIn),
         memberNameOf(record),
         record.checkIn ? calc.timeHM(record.checkIn) : "",
         record.checkOut ? calc.timeHM(record.checkOut) : "",
         calc.fmtGongsu(record.gongsu),
-        record.memo || "",
-      ]);
+      ];
+      if (wageColumns) line.push(record.leaderWork ? calc.LEADER_ALLOWANCE : 0);
+      line.push(record.memo || "");
+      rows.push(line);
     }
     const safeName = String(name).replace(/[\\/:*?"<>|]/g, "_").trim() || "현장";
     ui.downloadText(`정산_현장_${safeName}_${month}.csv`, ui.toCsv(rows));
@@ -867,8 +961,11 @@ export async function renderSettle(root, ctx) {
     recordCard.style.display = "";
     const rows = memberRows();
     const totalGongsu = rows.reduce((sum, r) => sum + r.totalGongsu, 0);
-    const totalPay = rows.reduce((sum, r) => sum + r.pay, 0);
     const totalDays = rows.reduce((sum, r) => sum + r.days, 0);
+    const totalBasic = rows.reduce((sum, r) => sum + r.basicPay, 0);
+    const totalLeaderDays = rows.reduce((sum, r) => sum + r.leaderDays, 0);
+    const totalAllowance = rows.reduce((sum, r) => sum + r.allowance, 0);
+    const totalPay = totalBasic + totalAllowance;
 
     totalsCard.replaceChildren(
       el(
@@ -885,21 +982,18 @@ export async function renderSettle(root, ctx) {
           { class: "summary-grid__item" },
           el("span", { class: "summary-grid__label" }, "연인원"),
           el("div", { class: "summary-grid__value" }, el("strong", {}, String(totalDays)), el("span", { class: "unit" }, "일"))
-        ),
-        seesWage()
-          ? el(
-              "div",
-              { class: "summary-grid__item summary-grid__item--pay" },
-              el("span", { class: "summary-grid__label" }, "예상 급여 합계"),
-              el(
-                "div",
-                { class: "summary-grid__value" },
-                el("strong", {}, totalPay.toLocaleString("ko-KR")),
-                el("span", { class: "unit" }, "원")
-              )
-            )
-          : null
-      )
+        )
+      ),
+      /* 상단 전체 합산 내역 — 기본 인건비 + 반장 수당 = 총 합산 인건비 (관리자만) */
+      payBreakdownBlock({
+        basicPay: totalBasic,
+        allowance: totalAllowance,
+        totalPay,
+        leaderLabel: `반장 수당 (총 ${totalLeaderDays}건)`,
+        leaderSub: `12만 원 × ${totalLeaderDays}일`,
+        totalLabel: "총 합산 인건비",
+        extraClass: "settle-pay--total",
+      })
     );
 
     /* 팀원별 */
@@ -961,6 +1055,7 @@ export async function renderSettle(root, ctx) {
                   { class: "settle-row__name" },
                   el("strong", {}, row.member.name),
                   row.member.role === "admin" ? el("span", { class: "pill pill--admin" }, "관리자") : null,
+                  seesWage() && row.leaderDays > 0 ? el("span", { class: "pill pill--leader" }, "반장") : null,
                   row.open ? el("span", { class: "pill pill--soon" }, "근무중") : null
                 ),
                 el(
@@ -968,10 +1063,17 @@ export async function renderSettle(root, ctx) {
                   { class: "settle-row__figures" },
                   el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(row.totalGongsu)}공수`),
                   el("span", { class: "settle-row__days" }, `${row.days}일`),
-                  seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(row.pay)) : null
+                  seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(row.totalPay)) : null
                 ),
                 seesWage()
                   ? el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(row.member.dailyWage || DEFAULT_WAGE)}`)
+                  : null,
+                seesWage() && row.leaderDays > 0
+                  ? el(
+                      "span",
+                      { class: "settle-row__hint settle-row__calc" },
+                      `기본 급여 ${calc.fmtWon(row.basicPay)} + 반장 수당(${row.leaderDays}일) ${calc.fmtWon(row.allowance)} = 합산 ${calc.fmtWon(row.totalPay)}`
+                    )
                   : null
               )
             ),
@@ -1211,7 +1313,7 @@ export async function renderSettle(root, ctx) {
 
   async function refreshRecords() {
     try {
-      records = await data.listMonthRecords(month);
+      records = withAllowance(await data.listMonthRecords(month));
       draw();
     } catch (error) {
       toast(data.errorMessage(error), "error");
@@ -1221,42 +1323,72 @@ export async function renderSettle(root, ctx) {
   function exportSettlement() {
     const wageColumns = seesWage();
     if (groupBy === "site") {
-      /* 현장별: 현장 → 사람 순서로 일수·공수(관리자는 일당·예상급여도) */
+      /* 현장별: 현장 → 사람 순서로 일수·공수(관리자는 일당·기본 인건비·반장 수당·합산 금액도) */
+      const groups = siteGroups();
       const rows = [
         wageColumns
-          ? ["현장", "이름", "출근일수", "총공수", "일당", "예상급여"]
+          ? ["현장", "이름", "출근일수", "총공수", "일당", "기본 인건비", "반장 일수", "반장 수당", "합산 금액"]
           : ["현장", "이름", "출근일수", "총공수"],
       ];
-      for (const group of siteGroups()) {
+      for (const group of groups) {
         for (const worker of group.workers) {
           const line = [group.name, worker.name, worker.days, calc.fmtGongsu(worker.totalGongsu)];
-          if (wageColumns) line.push(worker.wage, worker.pay);
+          if (wageColumns) {
+            line.push(worker.wage, worker.basicPay, worker.leaderDays, worker.allowance, worker.totalPay);
+          }
           rows.push(line);
         }
         const total = ["소계", `${group.people}명`, group.days, calc.fmtGongsu(group.gongsu)];
-        if (wageColumns) total.push("", group.pay);
+        if (wageColumns) {
+          total.push("", group.basicPay, group.leaderDays, group.allowance, group.totalPay);
+        }
         rows.push(total);
+      }
+      if (wageColumns) {
+        const grandBasic = groups.reduce((sum, g) => sum + g.basicPay, 0);
+        const grandLeaderDays = groups.reduce((sum, g) => sum + g.leaderDays, 0);
+        const grandAllowance = groups.reduce((sum, g) => sum + g.allowance, 0);
+        const grandTotal = groups.reduce((sum, g) => sum + g.totalPay, 0);
+        rows.push([]);
+        rows.push(["총 합산", "", "", "", "", grandBasic, grandLeaderDays, grandAllowance, grandTotal]);
       }
       ui.downloadText(`정산_현장별_${month}.csv`, ui.toCsv(rows));
       toast("현장별 정산 CSV를 내려받았습니다.");
       return;
     }
+    const memberList = memberRows();
     const rows = [
       wageColumns
-        ? ["이름", "권한", "출근일수", "총공수", "일당", "예상급여", "비고"]
+        ? ["이름", "권한", "출근일수", "총공수", "일당", "기본 급여", "반장 일수", "반장 수당", "합산 금액", "비고"]
         : ["이름", "권한", "출근일수", "총공수", "비고"],
     ];
-    for (const row of memberRows()) {
+    for (const row of memberList) {
       const line = [
         row.member.name,
         row.member.role === "admin" ? "관리자" : "팀원",
         row.days,
         calc.fmtGongsu(row.totalGongsu),
       ];
-      /* 일당·예상급여는 관리자만 내려받습니다. */
-      if (wageColumns) line.push(row.member.dailyWage || DEFAULT_WAGE, row.pay);
+      /* 일당·기본 급여·반장 수당·합산 금액은 관리자만 내려받습니다. */
+      if (wageColumns) {
+        line.push(row.member.dailyWage || DEFAULT_WAGE, row.basicPay, row.leaderDays, row.allowance, row.totalPay);
+      }
       line.push(row.orphan ? "팀원 목록에 없는 기록" : "");
       rows.push(line);
+    }
+    if (wageColumns) {
+      rows.push([
+        "총 합산",
+        "",
+        memberList.reduce((sum, r) => sum + r.days, 0),
+        calc.fmtGongsu(memberList.reduce((sum, r) => sum + r.totalGongsu, 0)),
+        "",
+        memberList.reduce((sum, r) => sum + r.basicPay, 0),
+        memberList.reduce((sum, r) => sum + r.leaderDays, 0),
+        memberList.reduce((sum, r) => sum + r.allowance, 0),
+        memberList.reduce((sum, r) => sum + r.totalPay, 0),
+        "",
+      ]);
     }
     rows.push([]);
     rows.push(["상세 기록"]);
