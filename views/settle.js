@@ -1240,20 +1240,23 @@ export async function renderSettle(root, ctx) {
 
   /* ---------------- 지출 내역 카드 (현장 상세, 관리자 화면) ----------------
      · 승인된 지출만 합계에 넣고, 승인 대기·거절됨 건은 상태 배지로 구분해 보여 줍니다.
-     · 추가·승인·거절·수정·삭제는 그 현장의 팀장만(관리자라도 팀장이 아니면 조회만).
+     · ‘+ 지출 추가’는 이 카드를 보는 누구나(관리자·현장 팀장) 누릅니다.
+         - 그 현장의 팀장이 등록하면 바로 승인(approved), 관리자 등 그 외가 등록하면 승인 대기(pending).
+     · 승인·거절·수정·삭제는 그 현장의 팀장 또는 관리자.
+       (팀장이 아닌 관리자가 등록한 지출은 승인 대기로 들어오고, 같은 카드에서 바로 승인할 수 있습니다)
      · 불러오기 실패(보안 규칙 미게시 등)에는 안내와 ‘다시 시도’ 버튼을 보여 줍니다. */
 
   function expenseCardOfSite(siteKey, siteName) {
     const site = findSite(ctx.sites, siteKey) || null;
     const isRealSite = Boolean(site) && siteKey !== "_none";
-    const canManage = isRealSite && canManageSiteExpenses(ctx, site);
+    const isLeader = isRealSite && canManageSiteExpenses(ctx, site);
     const list = expensesForSite(siteKey);
 
     const head = el(
       "div",
       { class: "card__head site-expenses__head" },
       el("h3", { class: "card__title" }, "지출 내역"),
-      canManage
+      isRealSite
         ? el(
             "button",
             { class: "btn btn--soft btn--sm btn--inline site-expenses__add", type: "button", onclick: () => openSiteExpenseEditor(null) },
@@ -1266,9 +1269,15 @@ export async function renderSettle(root, ctx) {
     const children = [head];
     if (!isRealSite) {
       children.push(el("p", { class: "muted small site-expenses__guide" }, "현장이 지정되지 않은 기록에는 지출 내역을 추가할 수 없습니다."));
-    } else if (!canManage) {
+    } else {
       children.push(
-        el("p", { class: "muted small site-expenses__guide" }, `현재 팀장: ${leaderTextOf(siteKey)} · 팀장만 추가·승인·수정할 수 있습니다.`)
+        el(
+          "p",
+          { class: "muted small site-expenses__guide" },
+          isLeader
+            ? `현재 팀장: ${leaderTextOf(siteKey)} · 여기서 추가한 지출은 바로 승인됩니다.`
+            : `현재 팀장: ${leaderTextOf(siteKey)} · 추가한 지출은 ‘승인 대기’로 등록되며, 현장 팀장이나 관리자가 승인하면 합산에 반영됩니다.`
+        )
       );
     }
 
