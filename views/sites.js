@@ -94,13 +94,18 @@ export async function renderSites(root, ctx) {
       el(
         "div",
         { class: "site-card__actions" },
-        site.lat != null
-          ? el(
-              "a",
-              { class: "link-pill", href: calc.kakaoMapLink(site.lat, site.lng, site.name), target: "_blank", rel: "noopener" },
-              "지도 보기"
-            )
-          : null,
+        el(
+          "div",
+          { class: "site-card__action-group" },
+          site.lat != null
+            ? el(
+                "a",
+                { class: "link-pill", href: calc.kakaoMapLink(site.lat, site.lng, site.name), target: "_blank", rel: "noopener" },
+                "지도 보기"
+              )
+            : null,
+          recruitingButton(site)
+        ),
         el("button", { class: "text-btn", type: "button", onclick: () => openSiteForm(site) }, "수정"),
         el(
           "button",
@@ -209,6 +214,10 @@ export async function renderSites(root, ctx) {
       <label class="switch">
         <input type="checkbox" name="active" ${site?.active !== false ? "checked" : ""} />
         <span>진행 중인 현장 (팀원 현장 목록에 표시)</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="recruiting" ${site?.recruiting === true ? "checked" : ""} />
+        <span>모집중 (현장 카드에 빨간불 표시)</span>
       </label>
       <div class="geo-links" id="site-map-links"></div>
     `;
@@ -422,6 +431,7 @@ export async function renderSites(root, ctx) {
               lng: values.lng === "" ? null : Number(values.lng),
               radius: Number(values.radius) || 200,
               active: values.active !== false,
+              recruiting: values.recruiting === true,
               memberUids: values.memberUids || [],
               leaderUid,
               leaderName,
@@ -803,6 +813,54 @@ export async function geocode(rawQuery) {
     .map((entry) => entry.item);
 
   return final.slice(0, 6);
+}
+
+/* 현장 카드의 ‘모집중’ 램프 토글 — 누르면 바로 Firestore(sites.recruiting)에 저장합니다. */
+function recruitingButton(site) {
+  const on = site.recruiting === true;
+  const button = el(
+    "button",
+    {
+      class: `lamp-toggle ${on ? "is-on" : ""}`,
+      type: "button",
+      role: "switch",
+      "aria-checked": on ? "true" : "false",
+      "aria-label": `${site.name} 모집중 ${on ? "켜짐" : "꺼짐"}`,
+      title: on ? "모집중 — 누르면 모집 완료로 끕니다" : "모집 완료 — 누르면 모집중으로 켭니다",
+    },
+    el("span", { class: "lamp-toggle__lamp", "aria-hidden": "true" }),
+    "모집중"
+  );
+  button.addEventListener("click", () => toggleRecruiting(site, button));
+  return button;
+}
+
+function applyRecruitingButton(button, site) {
+  const on = site.recruiting === true;
+  button.classList.toggle("is-on", on);
+  button.setAttribute("aria-checked", on ? "true" : "false");
+  button.setAttribute("aria-label", `${site.name} 모집중 ${on ? "켜짐" : "꺼짐"}`);
+  button.title = on ? "모집중 — 누르면 모집 완료로 끕니다" : "모집 완료 — 누르면 모집중으로 켭니다";
+}
+
+async function toggleRecruiting(site, button) {
+  if (button.dataset.busy === "true") return;
+  const before = site.recruiting === true;
+  const next = !before;
+  /* 화면에 먼저 반영하고, 저장이 실패하면 되돌립니다. */
+  site.recruiting = next;
+  applyRecruitingButton(button, site);
+  button.dataset.busy = "true";
+  try {
+    await data.setSiteRecruiting(site.id, next);
+    toast(next ? `‘${site.name}’ 현장을 모집중으로 켰습니다.` : `‘${site.name}’ 현장 모집을 마쳤습니다.`);
+  } catch (error) {
+    site.recruiting = before;
+    applyRecruitingButton(button, site);
+    toast(data.errorMessage(error), "error");
+  } finally {
+    delete button.dataset.busy;
+  }
 }
 
 function siteStatus(site, today) {

@@ -499,7 +499,12 @@ export async function renderTeam(root, ctx) {
         el(
           "div",
           { class: "member-card__id" },
-          el("strong", {}, member.name, isMe ? el("span", { class: "muted small" }, " (나)") : null),
+          el(
+            "div",
+            { class: "member-card__name-row" },
+            el("strong", {}, member.name, isMe ? el("span", { class: "muted small" }, " (나)") : null),
+            seesWage() ? jobSeekingButton(member) : null
+          ),
           el("span", { class: "muted small" }, member.email || "이메일 없음")
         ),
         el(
@@ -540,6 +545,57 @@ export async function renderTeam(root, ctx) {
 
   /* ---------------- 추가/수정 폼 ---------------- */
 
+  /* 팀원 카드 이름 옆 ‘구직중’ 램프 토글 — 누르면 바로 Firestore(users.jobSeeking)에 저장합니다. */
+  function jobSeekingButton(member) {
+    const on = member.jobSeeking === true;
+    const button = el(
+      "button",
+      {
+        class: `lamp-toggle lamp-toggle--sm ${on ? "is-on" : ""}`,
+        type: "button",
+        role: "switch",
+        "aria-checked": on ? "true" : "false",
+        "aria-label": `${member.name} 구직중 ${on ? "켜짐" : "꺼짐"}`,
+        title: on ? "구직중 — 누르면 끕니다" : "구직중 아님 — 누르면 빨간불을 켭니다",
+      },
+      el("span", { class: "lamp-toggle__lamp", "aria-hidden": "true" }),
+      "구직중"
+    );
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toggleJobSeeking(member, button);
+    });
+    return button;
+  }
+
+  function applyJobSeekingButton(button, member) {
+    const on = member.jobSeeking === true;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+    button.setAttribute("aria-label", `${member.name} 구직중 ${on ? "켜짐" : "꺼짐"}`);
+    button.title = on ? "구직중 — 누르면 끕니다" : "구직중 아님 — 누르면 빨간불을 켭니다";
+  }
+
+  async function toggleJobSeeking(member, button) {
+    if (button.dataset.busy === "true") return;
+    const before = member.jobSeeking === true;
+    const next = !before;
+    /* 화면에 먼저 반영하고, 저장이 실패하면 되돌립니다. */
+    member.jobSeeking = next;
+    applyJobSeekingButton(button, member);
+    button.dataset.busy = "true";
+    try {
+      await data.setMemberJobSeeking(member.uid, next);
+      toast(next ? `‘${member.name}’ 님을 구직중으로 표시했습니다.` : `‘${member.name}’ 님의 구직중 표시를 껐습니다.`);
+    } catch (error) {
+      member.jobSeeking = before;
+      applyJobSeekingButton(button, member);
+      toast(data.errorMessage(error), "error");
+    } finally {
+      delete button.dataset.busy;
+    }
+  }
+
   function openMemberForm(member) {
     const isEdit = Boolean(member);
     const canChangeStatus = isEdit && member.role !== "admin";
@@ -562,6 +618,10 @@ export async function renderTeam(root, ctx) {
       <label class="field field--full">
         <span class="field__label">이메일 (로그인 ID)</span>
         <input class="field__input" name="email" type="email" inputmode="email" value="${esc(member?.email || "")}" placeholder="name@example.com" />
+      </label>
+      <label class="switch field--full">
+        <input type="checkbox" name="jobSeeking" ${member?.jobSeeking === true ? "checked" : ""} />
+        <span>구직중 (이름 옆 빨간불 표시)</span>
       </label>
       ${
         isEdit
