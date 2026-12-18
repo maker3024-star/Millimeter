@@ -16,6 +16,33 @@ const { el, esc, icons, toast } = ui;
 const DEFAULT_WAGE = 300000;
 const DOW_LABEL = ["일", "월", "화", "수", "목", "금", "토"];
 
+/** 텍스트를 클립보드에 복사합니다. 클립보드 API가 막힌 환경에서는 예전 방식으로 한 번 더 시도합니다. */
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (error) {
+    /* 아래 예전 방식으로 다시 시도합니다. */
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "readonly");
+    area.setAttribute("aria-hidden", "true");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch (error) {
+    return false;
+  }
+}
+
 export async function renderSettle(root, ctx) {
   const token = root.dataset.token;
   const alive = () => root.dataset.token === token && document.body.contains(root);
@@ -255,6 +282,284 @@ export async function renderSettle(root, ctx) {
     return rows;
   }
 
+  /* ---------------- 팀원 정보 모달 · 계좌 표시 (관리자 전용) ---------------- */
+
+  /** 팀원 계좌 표시 문구 — 은행명 + 계좌번호 (계좌번호가 없으면 빈 문자열) */
+  function accountTextOf(member) {
+    const number = String(member?.accountNumber || "").trim();
+    if (!number) return "";
+    const bank = String(member?.bankName || "").trim();
+    return bank ? `${bank} ${number}` : number;
+  }
+
+  /** 계좌번호만(숫자·하이픈) 복사 — 은행명·예금주는 넣지 않습니다. */
+  async function copyMemberAccount(member) {
+    const number = String(member?.accountNumber || "").trim();
+    if (!number) {
+      toast("계좌번호가 등록되어 있지 않습니다.", "error");
+      return;
+    }
+    if (await copyToClipboard(number)) {
+      toast("계좌번호를 복사했습니다");
+    } else {
+      toast(`계좌번호를 복사하지 못했습니다. 길게 눌러 복사해 주세요: ${number}`, "error");
+    }
+  }
+
+  function accountCopyButton(member, extraClass = "") {
+    return el(
+      "button",
+      {
+        class: `copy-btn settle-copy-btn ${extraClass}`.trim(),
+        type: "button",
+        title: "계좌번호를 복사합니다",
+        "aria-label": `${member.name} 계좌번호 복사`,
+        onclick: (event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          copyMemberAccount(member);
+        },
+      },
+      el("span", { class: "copy-btn__icon", "aria-hidden": "true", html: icons.copy }),
+      "복사"
+    );
+  }
+
+  /** 팀원의 권한·직책 표시 (관리자 / 현장 팀장 / 일반 팀원) */
+  function memberRoleInfo(member) {
+    if (!member) return { label: "일반 팀원", pill: "pill--member", sites: [] };
+    if (member.role === "admin") return { label: "관리자", pill: "pill--admin", sites: [] };
+    const led = (ctx.sites || []).filter(
+      (site) =>
+        site &&
+        ((site.leaderUid && site.leaderUid === member.uid) ||
+          (!site.leaderUid && site.leaderName && site.leaderName === member.name))
+    );
+    if (led.length) {
+      return {
+        label: "현장 팀장",
+        pill: "pill--leader",
+        sites: led.map((site) => site.name).filter(Boolean),
+      };
+    }
+    return { label: "일반 팀원", pill: "pill--member", sites: [] };
+  }
+
+  function memberInfoButton(member, opts = {}) {
+    if (!member || !member.uid) return null;
+    return el(
+      "button",
+      {
+        class: "settle-info-btn",
+        type: "button",
+        title: "팀원 정보 보기",
+        "aria-label": `${member.name} 팀원 정보 보기`,
+        onclick: (event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          openMemberInfo(member, opts);
+        },
+      },
+      el("span", { class: "settle-info-btn__icon", "aria-hidden": "true" }, "ⓘ"),
+      "정보"
+    );
+  }
+
+  /** 팀원 정보 모달 (관리자 전용) — 팀원 정보 + 이번 달 정산 + 그 현장 근무 요약 */
+  function openMemberInfo(member, opts = {}) {
+    /* 정산 화면은 관리자 전용 — 일반 팀원에게는 모달을 열지 않습니다. */
+    if (!seesWage()) return;
+    if (!member || !member.uid) return;
+    /* 계좌·연락처 등은 언제나 지금 앱에 들어 있는 최신 팀원 정보에서 읽습니다. */
+    const current = ctx.members.find((m) => m.uid === member.uid) || member;
+    const monthRow = memberRows().find((row) => row.member.uid === current.uid) || null;
+    const role = memberRoleInfo(current);
+    const wage = current.dailyWage || DEFAULT_WAGE;
+    const days = monthRow ? monthRow.days : 0;
+    const totalGongsu = monthRow ? monthRow.totalGongsu : 0;
+    const basicPay = monthRow ? monthRow.basicPay : 0;
+    const leaderDays = monthRow ? monthRow.leaderDays : 0;
+    const allowance = monthRow ? monthRow.allowance : 0;
+    const totalPay = monthRow ? monthRow.totalPay : 0;
+    const accountNumber = String(current.accountNumber || "").trim();
+    const bankName = String(current.bankName || "").trim();
+    const holder = String(current.accountHolder || "").trim();
+
+    const infoRow = (label, value, extra = null, rowClass = "") =>
+      el(
+        "div",
+        { class: `member-info__row ${rowClass}`.trim() },
+        el("span", { class: "member-info__label" }, label),
+        el("span", { class: "member-info__value" }, value, extra)
+      );
+
+    const siteInfo = opts.siteInfo || null;
+    const body = el(
+      "div",
+      { class: "member-info" },
+      el(
+        "div",
+        { class: "member-info__tags" },
+        el("span", { class: `pill ${role.pill}` }, role.label),
+        current.role !== "admin" && role.sites.length
+          ? el("span", { class: "member-info__role-sites" }, `팀장 현장: ${role.sites.join(", ")}`)
+          : null,
+        current.jobSeeking === true
+          ? el("span", { class: "pill pill--soon" }, "구직중")
+          : el("span", { class: "pill pill--off" }, "구직중 아님")
+      ),
+      el(
+        "section",
+        { class: "member-info__section" },
+        el("h3", { class: "member-info__title" }, "기본 정보"),
+        infoRow("연락처", current.phone || "미등록"),
+        infoRow("생년월일", current.birthDate || "미등록"),
+        infoRow("지역", current.region || "미등록")
+      ),
+      el(
+        "section",
+        { class: "member-info__section" },
+        el("h3", { class: "member-info__title" }, "계좌 정보"),
+        infoRow("은행명", bankName || "미등록"),
+        infoRow("예금주", holder || "미등록"),
+        infoRow("계좌번호", accountNumber || "미등록", accountNumber ? accountCopyButton(current) : null)
+      ),
+      el(
+        "section",
+        { class: "member-info__section" },
+        el("h3", { class: "member-info__title" }, `${calc.monthLabel(month)} 정산`),
+        infoRow("일당", calc.fmtWon(wage)),
+        infoRow("근무 일수", `${days}일`),
+        infoRow("공수 합계", `${calc.fmtGongsu(totalGongsu)}공수`),
+        infoRow("기본 인건비", calc.fmtWon(basicPay)),
+        leaderDays > 0
+          ? infoRow("반장 수당", calc.fmtWon(allowance), el("span", { class: "member-info__sub" }, `(${leaderDays}일)`))
+          : null,
+        infoRow("총 합산 금액", calc.fmtWon(totalPay), null, "member-info__row--total")
+      ),
+      siteInfo
+        ? el(
+            "section",
+            { class: "member-info__section" },
+            el("h3", { class: "member-info__title" }, `${siteInfo.name} 근무 내역`),
+            infoRow("근무 일수", `${siteInfo.days}일`),
+            infoRow("공수", `${calc.fmtGongsu(siteInfo.totalGongsu)}공수`),
+            infoRow("이 현장 합산", calc.fmtWon(siteInfo.totalPay))
+          )
+        : null
+    );
+
+    ui.openModal({
+      title: current.name,
+      subtitle: role.sites.length ? `${role.label} · ${role.sites.join(", ")}` : role.label,
+      body,
+      actions: [
+        { label: "닫기", kind: "ghost" },
+        {
+          label: "출퇴근 기록 보기",
+          kind: "primary",
+          onClick: (api) => {
+            api.close();
+            if (openSiteKey) {
+              detailWrap.querySelector(".site-detail__records")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              return;
+            }
+            filterUid = current.uid;
+            draw();
+            recordCard.scrollIntoView({ behavior: "smooth", block: "start" });
+          },
+        },
+      ],
+    });
+  }
+
+  /** 정산 화면의 팀원 행 하나 (현장별 카드 · 팀원별 카드 · 현장 상세 팀원 요약에서 함께 사용)
+   *  - onSelect 가 있으면 이름·공수·일수·합산 부분을 누르면 그 동작(기존: 그 사람 기록만 보기)을 그대로 합니다.
+   *  - 관리자에게는 ‘일당 · 계좌번호 [복사] [ⓘ 정보]’ 줄을 덧붙입니다. 이름 클릭 동작은 바꾸지 않습니다. */
+  function memberSettleRow(opts) {
+    const {
+      member,
+      name,
+      days,
+      totalGongsu,
+      wage,
+      basicPay,
+      leaderDays,
+      allowance,
+      totalPay,
+      open,
+      adminBadge = false,
+      active = false,
+      onSelect = null,
+      selectTitle = "",
+      siteInfo = null,
+    } = opts;
+
+    const mainInner = [
+      el(
+        "div",
+        { class: "settle-row__name" },
+        el("strong", {}, name),
+        adminBadge ? el("span", { class: "pill pill--admin" }, "관리자") : null,
+        seesWage() && leaderDays > 0 ? el("span", { class: "pill pill--leader" }, "반장") : null,
+        open ? el("span", { class: "pill pill--soon" }, "근무중") : null
+      ),
+      el(
+        "div",
+        { class: "settle-row__figures" },
+        el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(totalGongsu)}공수`),
+        el("span", { class: "settle-row__days" }, `${days}일`),
+        seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(totalPay)) : null
+      ),
+    ];
+    const main = onSelect
+      ? el(
+          "button",
+          { class: "settle-row__main", type: "button", title: selectTitle || undefined, onclick: onSelect },
+          mainInner
+        )
+      : el("div", { class: "settle-row__main settle-row__main--static" }, mainInner);
+
+    const calcLine =
+      seesWage() && leaderDays > 0
+        ? el(
+            "span",
+            { class: "settle-row__hint settle-row__calc" },
+            `기본 급여 ${calc.fmtWon(basicPay)} + 반장 수당(${leaderDays}일) ${calc.fmtWon(allowance)} = 합산 ${calc.fmtWon(totalPay)}`
+          )
+        : null;
+
+    let meta = null;
+    if (seesWage()) {
+      const acctText = accountTextOf(member);
+      meta = el(
+        "div",
+        { class: "settle-row__meta" },
+        el("span", { class: "settle-row__hint settle-row__wage" }, `일당 ${calc.fmtWon(wage)}`),
+        el("span", { class: "settle-row__sep", "aria-hidden": "true" }, "·"),
+        el(
+          "span",
+          { class: `settle-row__account ${acctText ? "" : "is-empty"}`.trim() },
+          acctText || "계좌 미등록"
+        ),
+        el(
+          "span",
+          { class: "settle-row__actions" },
+          acctText && member ? accountCopyButton(member) : null,
+          memberInfoButton(member, { siteInfo })
+        )
+      );
+    }
+
+    return el(
+      "div",
+      { class: `settle-row ${active ? "is-active" : ""}`.trim() },
+      main,
+      calcLine,
+      meta
+    );
+  }
+
   /* ---------------- 현장별 집계 ---------------- */
 
   function memberNameOf(record) {
@@ -360,41 +665,25 @@ export async function renderSettle(root, ctx) {
         "div",
         { class: "stack stack--tight" },
         group.workers.map((worker) =>
-          el(
-            "button",
-            {
-              class: `settle-row ${filterUid === worker.uid ? "is-active" : ""}`,
-              type: "button",
-              title: `${worker.name} 기록만 보기`,
-              onclick: () => {
-                filterUid = filterUid === worker.uid ? "all" : worker.uid;
-                draw();
-              },
+          memberSettleRow({
+            member: worker.member,
+            name: worker.name,
+            days: worker.days,
+            totalGongsu: worker.totalGongsu,
+            wage: worker.wage,
+            basicPay: worker.basicPay,
+            leaderDays: worker.leaderDays,
+            allowance: worker.allowance,
+            totalPay: worker.totalPay,
+            open: worker.open,
+            active: filterUid === worker.uid,
+            selectTitle: `${worker.name} 기록만 보기`,
+            onSelect: () => {
+              filterUid = filterUid === worker.uid ? "all" : worker.uid;
+              draw();
             },
-            el(
-              "div",
-              { class: "settle-row__name" },
-              el("strong", {}, worker.name),
-              seesWage() && worker.leaderDays > 0 ? el("span", { class: "pill pill--leader" }, "반장") : null,
-              worker.open ? el("span", { class: "pill pill--soon" }, "근무중") : null
-            ),
-            el(
-              "div",
-              { class: "settle-row__figures" },
-              el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(worker.totalGongsu)}공수`),
-              el("span", { class: "settle-row__days" }, `${worker.days}일`),
-              seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(worker.totalPay)) : null
-            ),
-            seesWage()
-              ? worker.leaderDays > 0
-                ? el(
-                    "span",
-                    { class: "settle-row__hint settle-row__calc" },
-                    `기본 급여 ${calc.fmtWon(worker.basicPay)} + 반장 수당(${worker.leaderDays}일) ${calc.fmtWon(worker.allowance)} = 합산 ${calc.fmtWon(worker.totalPay)}`
-                  )
-                : el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(worker.wage)}`)
-              : null
-          )
+            siteInfo: { name: group.name, days: worker.days, totalGongsu: worker.totalGongsu, totalPay: worker.totalPay },
+          })
         )
       )
     );
@@ -812,6 +1101,44 @@ export async function renderSettle(root, ctx) {
         : null
     );
 
+    /* ---- 이 현장 팀원별: 이 달 그 현장에서 일한 사람의 일수·공수·합산 + 일당·계좌·정보(ⓘ) ---- */
+    const detailGroup = siteGroups().find((group) => group.key === openSiteKey) || null;
+    const membersCard =
+      detailGroup && detailGroup.workers.length
+        ? el(
+            "section",
+            { class: "card site-detail__members" },
+            el(
+              "div",
+              { class: "card__head" },
+              el("h3", { class: "card__title" }, "이 현장 팀원별"),
+              el("span", { class: "muted small" }, `${detailGroup.workers.length}명 · 이 달 전체`)
+            ),
+            el(
+              "div",
+              { class: "stack stack--tight" },
+              detailGroup.workers.map((worker) =>
+                memberSettleRow({
+                  member: worker.member,
+                  name: worker.name,
+                  days: worker.days,
+                  totalGongsu: worker.totalGongsu,
+                  wage: worker.wage,
+                  basicPay: worker.basicPay,
+                  leaderDays: worker.leaderDays,
+                  allowance: worker.allowance,
+                  totalPay: worker.totalPay,
+                  open: worker.open,
+                  siteInfo: { name, days: worker.days, totalGongsu: worker.totalGongsu, totalPay: worker.totalPay },
+                })
+              ),
+              seesWage()
+                ? el("p", { class: "muted small" }, "일당 옆 ‘정보’를 누르면 팀원 정보가 열리고, ‘복사’를 누르면 계좌번호를 복사합니다.")
+                : null
+            )
+          )
+        : null;
+
     detailWrap.replaceChildren(
       el(
         "div",
@@ -829,6 +1156,7 @@ export async function renderSettle(root, ctx) {
         csvButton
       ),
       head,
+      membersCard,
       recordsCard
     );
 
@@ -1041,7 +1369,13 @@ export async function renderSettle(root, ctx) {
             seesWage() ? el("button", { class: "text-btn", type: "button", onclick: exportSettlement }, "CSV") : null
           ),
           groups.length
-            ? el("p", { class: "muted small settle-guide" }, "현장을 누르면 달력과 기간별 출석부가 열립니다. 이름을 누르면 그 사람 기록을 고칠 수 있습니다.")
+            ? el(
+                "p",
+                { class: "muted small settle-guide" },
+                seesWage()
+                  ? "현장을 누르면 달력과 기간별 출석부가 열립니다. 이름을 누르면 그 사람 기록만 보고, 일당 옆 ‘정보’를 누르면 팀원 정보가 열립니다."
+                  : "현장을 누르면 달력과 기간별 출석부가 열립니다."
+              )
             : null
         ),
         ...(groups.length
@@ -1064,42 +1398,25 @@ export async function renderSettle(root, ctx) {
             "div",
             { class: "stack stack--tight" },
             visibleRows.map((row) =>
-              el(
-                "button",
-                {
-                  class: `settle-row ${filterUid === row.member.uid ? "is-active" : ""}`,
-                  type: "button",
-                  onclick: () => {
-                    filterUid = filterUid === row.member.uid ? "all" : row.member.uid;
-                    draw();
-                  },
+              memberSettleRow({
+                member: row.orphan ? null : row.member,
+                name: row.member.name,
+                days: row.days,
+                totalGongsu: row.totalGongsu,
+                wage: row.member.dailyWage || DEFAULT_WAGE,
+                basicPay: row.basicPay,
+                leaderDays: row.leaderDays,
+                allowance: row.allowance,
+                totalPay: row.totalPay,
+                open: row.open,
+                adminBadge: row.member.role === "admin",
+                active: filterUid === row.member.uid,
+                selectTitle: `${row.member.name} 기록만 보기`,
+                onSelect: () => {
+                  filterUid = filterUid === row.member.uid ? "all" : row.member.uid;
+                  draw();
                 },
-                el(
-                  "div",
-                  { class: "settle-row__name" },
-                  el("strong", {}, row.member.name),
-                  row.member.role === "admin" ? el("span", { class: "pill pill--admin" }, "관리자") : null,
-                  seesWage() && row.leaderDays > 0 ? el("span", { class: "pill pill--leader" }, "반장") : null,
-                  row.open ? el("span", { class: "pill pill--soon" }, "근무중") : null
-                ),
-                el(
-                  "div",
-                  { class: "settle-row__figures" },
-                  el("span", { class: "settle-row__gongsu" }, `${calc.fmtGongsu(row.totalGongsu)}공수`),
-                  el("span", { class: "settle-row__days" }, `${row.days}일`),
-                  seesWage() ? el("strong", { class: "settle-row__pay" }, calc.fmtWon(row.totalPay)) : null
-                ),
-                seesWage()
-                  ? el("span", { class: "settle-row__hint" }, `일당 ${calc.fmtWon(row.member.dailyWage || DEFAULT_WAGE)}`)
-                  : null,
-                seesWage() && row.leaderDays > 0
-                  ? el(
-                      "span",
-                      { class: "settle-row__hint settle-row__calc" },
-                      `기본 급여 ${calc.fmtWon(row.basicPay)} + 반장 수당(${row.leaderDays}일) ${calc.fmtWon(row.allowance)} = 합산 ${calc.fmtWon(row.totalPay)}`
-                    )
-                  : null
-              )
+              })
             ),
             el("p", { class: "muted small" }, "팀원을 누르면 아래 기록 목록이 그 팀원만 표시됩니다."),
             hiddenCountNote(emptyCount)

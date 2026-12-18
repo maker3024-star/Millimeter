@@ -1595,15 +1595,208 @@ img.brand-mark--lg {
 /* ---------------- 정산 ---------------- */
 
 .settle-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   width: 100%;
   padding: 12px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: #fbfcfd;
   text-align: left;
+}
+
+/* 이름·공수·일수·합산 부분 — 누르면 기존처럼 그 사람 기록만 봅니다 */
+.settle-row__main {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.settle-row__main--static {
+  cursor: default;
+}
+
+/* 일당 · 계좌번호 · 복사 · 정보(ⓘ) 줄 — 관리자만 */
+.settle-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.settle-row__meta .settle-row__hint {
+  grid-column: auto;
+  font-size: 11.5px;
+}
+
+.settle-row__wage {
+  flex: none;
+  font-weight: 700;
+  color: var(--green-500);
+  white-space: nowrap;
+}
+
+.settle-row__sep {
+  flex: none;
+  color: var(--line-strong);
+}
+
+.settle-row__account {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.settle-row__account.is-empty {
+  color: var(--muted);
+}
+
+.settle-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* 최소 32px 터치 영역 */
+.settle-row__meta .copy-btn,
+.settle-copy-btn {
+  min-height: 32px;
+  min-width: 44px;
+  justify-content: center;
+  padding: 4px 10px;
+}
+
+.settle-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex: none;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--green-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--green);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.settle-info-btn:active {
+  background: var(--green-soft);
+}
+
+.settle-info-btn__icon {
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* 팀원 정보 모달 내용 */
+.member-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.member-info__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 6px;
+  min-width: 0;
+}
+
+.member-info__role-sites {
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-info__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcfd;
+}
+
+.member-info__title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--green);
+}
+
+.member-info__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.member-info__label {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.member-info__value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 6px;
+  min-width: 0;
+  text-align: right;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.member-info__sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.member-info__row--total .member-info__value {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--green);
+}
+
+.member-info .copy-btn {
+  min-height: 32px;
+  min-width: 44px;
+  justify-content: center;
+  padding: 4px 10px;
 }
 
 .settle-row.is-active {
