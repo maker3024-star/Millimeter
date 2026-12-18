@@ -12,6 +12,7 @@ import { renderSites } from "./views/sites.js";
 import { renderTeam } from "./views/team.js";
 import { renderSettle } from "./views/settle.js";
 import { renderProfile } from "./views/profile.js";
+import { renderNotices, maybeShowNoticePopup, unseenNoticeCount } from "./views/notices.js";
 
 const { $, el, icons, toast } = ui;
 
@@ -26,7 +27,9 @@ export const state = {
   pendingUsers: [],
   blockedUsers: [],
   sites: [],
+  notices: [],
   tab: "attendance",
+  prevTab: "attendance",
   teamSegment: "members",
   settleGroupBy: "site",
   month: calc.thisMonthKey(),
@@ -40,6 +43,7 @@ const VIEWS = {
   team: renderTeam,
   settle: renderSettle,
   profile: renderProfile,
+  notices: renderNotices,
 };
 
 const TABS = [
@@ -61,6 +65,8 @@ function visibleTabs() {
 function allowedTabIds() {
   const ids = visibleTabs().map((tab) => tab.id);
   if (isAdmin() && !ids.includes("profile")) ids.push("profile");
+  // 공지 화면은 하단 탭이 아니라 출퇴근 화면의 ‘공지’ 버튼으로 들어갑니다(팀원·관리자 모두).
+  if (!ids.includes("notices")) ids.push("notices");
   return ids;
 }
 
@@ -92,6 +98,38 @@ function timeOf(value) {
 export async function reloadSites() {
   state.sites = await data.listSites();
   return state.sites;
+}
+
+/** 공지 목록을 불러와 상태에 담습니다. 실패(규칙 미게시 등)는 부르는 쪽에서 처리합니다. */
+export async function reloadNotices() {
+  const list = await data.listNotices();
+  state.notices = list;
+  updateNoticeBadge();
+  return list;
+}
+
+/** 출퇴근 화면의 ‘공지’ 버튼 · 팝업의 ‘공지 전체 보기’가 공지 화면을 엽니다. */
+export function openNotices() {
+  if (state.tab !== "notices") state.prevTab = state.tab;
+  go("notices");
+}
+
+/** 출퇴근 화면 ‘공지’ 버튼의 관리자용 새 공지 배지 */
+function updateNoticeBadge() {
+  const btn = $('[data-role="notice-entry"]');
+  if (!btn) return;
+  const badge = btn.querySelector("[data-notice-badge]");
+  const count = isAdmin() ? unseenNoticeCount(state.notices) : 0;
+  if (badge) {
+    if (count > 0) {
+      badge.textContent = count > 9 ? "9+" : String(count);
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+  btn.setAttribute("aria-label", count > 0 ? `공지 — 읽지 않은 공지 ${count}건` : "공지");
+  btn.title = count > 0 ? `공지 (새 공지 ${count}건)` : "공지";
 }
 
 export async function reloadAll() {
@@ -131,9 +169,15 @@ export function context() {
     get sites() {
       return state.sites;
     },
+    get notices() {
+      return state.notices;
+    },
     isAdmin: isAdmin(),
     reloadMembers,
     reloadSites,
+    reloadNotices,
+    openNotices,
+    updateNoticeBadge,
     reloadAll,
     patchProfile,
     go,
@@ -936,8 +980,21 @@ async function bootAfterLogin() {
     console.warn("[boot] 데이터 로딩 일부 실패", error);
     state.dataError = data.errorMessage(error);
   }
+  /* 공지 — 아직 Firestore 규칙(notices)을 게시하지 않았어도 앱은 그대로 열려야 합니다. */
+  await reloadNotices().catch((error) => {
+    console.warn("[notices] 목록을 불러오지 못했습니다", error);
+    state.notices = [];
+  });
   renderShell();
   scheduleProximityCheck(1200);
+  /* 첫 화면(출퇴근)에 가장 최근 공지 1건을 팝업으로 — 본 적 있으면 뜨지 않습니다. */
+  setTimeout(() => {
+    try {
+      maybeShowNoticePopup(context());
+    } catch (error) {
+      console.warn("[notices] 팝업을 띄우지 못했습니다", error);
+    }
+  }, 450);
   /* 현장 팀장이 자기 현장 기록을 조회할 수 있게, 계정 문서의 leaderSiteIds 를 현장 문서와 맞춰 둡니다(관리자만). */
   if (isAdmin()) data.repairLeaderSiteIds(state.sites).catch(() => {});
   // 관리자에게 승인 대기 건수를 한 번 더 알려 줍니다(탭 배지와 함께).
@@ -958,6 +1015,7 @@ function routeAfterAuth(user) {
     state.blockedUsers = [];
     state.allUsers = [];
     state.sites = [];
+    state.notices = [];
     // 팀원 초대 링크(?join=1)로 들어왔으면 로그인 대신 회원가입 화면을 보여 줍니다.
     if (consumeJoinInvite()) renderSignup();
     else renderLogin();

@@ -3253,3 +3253,280 @@ img.brand-mark--lg {
   white-space: nowrap;
   border: 0;
 }
+
+/* ---------------- 공지 ---------------- */
+
+/* 출퇴근 화면의 ‘공지’ 버튼 (+ 관리자용 새 공지 배지) */
+.notice-entry {
+  position: relative;
+}
+
+.notice-entry__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.notice-entry__badge[hidden] {
+  display: none;
+}
+
+/* 공지 목록 */
+.notice-head {
+  gap: 4px;
+}
+
+.notice-back {
+  margin: -4px 0 2px -8px;
+  padding: 6px 10px;
+}
+
+.notice-delete {
+  background: transparent;
+  border-color: #e6c5c2;
+  color: var(--danger);
+}
+
+.notice-card__actions .btn {
+  min-width: 60px;
+}
+
+.notice-filters {
+  padding: 0 2px;
+}
+
+.notice-filter {
+  white-space: nowrap;
+}
+
+.notice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notice-card {
+  gap: 8px;
+  padding: 14px 16px;
+  border-left: 4px solid var(--line-strong);
+}
+
+.notice-card--update {
+  border-left-color: var(--green-500);
+}
+
+.notice-card--site {
+  border-left-color: #2f6bd6;
+}
+
+.notice-card--urgent {
+  border-left-color: var(--danger);
+}
+
+.notice-card.is-pinned {
+  background: #fffdf7;
+}
+
+.notice-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.notice-badge--update {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.notice-badge--site {
+  background: #e8effb;
+  color: #2452a6;
+}
+
+.notice-badge--urgent {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.notice-pin {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.notice-card__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notice-card__date {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.notice-card__title-btn {
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+}
+
+.notice-card__title {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.notice-card__body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.notice-card__body.is-collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.notice-card__more {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--green-500);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.notice-card__more-icon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s ease;
+}
+
+.notice-card__more-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.notice-card__more[aria-expanded="true"] .notice-card__more-icon {
+  transform: rotate(90deg);
+}
+
+.notice-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* 공지 작성 · 수정 폼 */
+.notice-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notice-form__cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notice-form__pin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.notice-form__pin input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--green);
+}
+
+/* 첫 화면 공지 팝업 */
+.notice-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notice-popup__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notice-popup__date {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.notice-popup__title {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.4;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.notice-popup__body {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}

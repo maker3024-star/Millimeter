@@ -7,6 +7,7 @@ import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
 import { getPosition, evaluatePosition } from "../lib/geo.js";
 import { sitesForMember } from "../lib/proximity.js";
+import { unseenNoticeCount } from "./notices.js";
 
 const { el, esc, icons, toast } = ui;
 const SITE_STORAGE_KEY = "mm-selected-site";
@@ -202,7 +203,7 @@ export async function renderAttendance(root, ctx) {
       "현재 위치만 확인하기"
     );
     locateBtn.addEventListener("click", () => handleLocateOnly({ ctx, site: currentSite() }));
-    buttonCard.append(checkInBtn, locateBtn);
+    buttonCard.append(checkInBtn, locateBtn, noticeEntryButton(ctx));
   } else if (working) {
     /* 정오 12:00 이전에는 일반 퇴근을 막고 조퇴만 허용합니다. */
     const checkoutLocked = calc.isCheckoutLocked(todayRecord.checkIn);
@@ -238,7 +239,7 @@ export async function renderAttendance(root, ctx) {
     );
     outBtn.addEventListener("click", () => handleCheckOut({ ctx, record: todayRecord, button: outBtn }));
 
-    buttonCard.append(moveBtn, earlyBtn, outBtn);
+    buttonCard.append(moveBtn, earlyBtn, outBtn, noticeEntryButton(ctx));
     if (checkoutLocked) {
       buttonCard.append(
         el(
@@ -249,9 +250,8 @@ export async function renderAttendance(root, ctx) {
       );
     }
   } else {
-    const goRecords = el("button", { class: "btn btn--soft btn--lg", type: "button" }, "일정 · 달력 보기");
-    goRecords.addEventListener("click", () => ctx.go("records"));
-    buttonCard.append(goRecords);
+    /* 예전 달력 보기 버튼 자리 — 달력은 하단 ‘일정’ 탭에서 그대로 보므로 공지 진입 버튼으로 씁니다. */
+    buttonCard.append(noticeEntryButton(ctx));
   }
   fragment.append(buttonCard);
 
@@ -301,6 +301,33 @@ export async function renderAttendance(root, ctx) {
     const hintEl = ui.$("#distance-hint", root);
     if (hintEl) hintEl.textContent = "출근 버튼을 누르면 현재 위치와 현장 거리를 확인합니다.";
   }
+}
+
+/* ---------------- 공지 진입 버튼 ---------------- */
+
+/**
+ * 출퇴근 화면의 ‘공지’ 버튼 — 누르면 공지 목록 화면으로 이동합니다.
+ * 관리자에게는 아직 닫지 않은 공지 개수를 작은 배지로 보여 줍니다(선택).
+ */
+function noticeEntryButton(ctx) {
+  const count = ctx.isAdmin ? unseenNoticeCount(ctx.state.notices) : 0;
+  const btn = el(
+    "button",
+    {
+      class: "btn btn--soft btn--lg notice-entry",
+      type: "button",
+      "data-role": "notice-entry",
+      "aria-label": count > 0 ? `공지 — 읽지 않은 공지 ${count}건` : "공지",
+      title: count > 0 ? `공지 (새 공지 ${count}건)` : "공지",
+    },
+    el("span", { class: "btn__icon", html: icons.notice }),
+    "공지"
+  );
+  const badge = el("span", { class: "notice-entry__badge", "data-notice-badge": "" }, count > 9 ? "9+" : String(count));
+  badge.hidden = count <= 0;
+  btn.append(badge);
+  btn.addEventListener("click", () => ctx.openNotices());
+  return btn;
 }
 
 /* ---------------- 현장 필터 ---------------- */
