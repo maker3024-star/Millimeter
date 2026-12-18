@@ -940,6 +940,8 @@ async function toggleRecruiting(site, button, ctx) {
   try {
     await data.setSiteRecruiting(site.id, next);
     toast(next ? `‘${site.name}’ 현장을 모집중으로 켰습니다.` : `‘${site.name}’ 현장 모집을 마쳤습니다.`);
+    /* 현장 탭에서 바꾼 것은 확인한 것으로 처리하고, 다른 탭 배지 숫자도 바로 맞춥니다. */
+    ctx.refreshBadges?.();
   } catch (error) {
     site.recruiting = before;
     applyRecruitingButton(button, site, ctx);

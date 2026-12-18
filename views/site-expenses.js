@@ -354,6 +354,8 @@ export function openExpenseEditor({ ctx, site, month, expense = null, onSaved = 
             else if (isLeader) toast("지출 내역을 추가했습니다.");
             else toast("지출을 등록했습니다. 팀장 승인 후 정산에 반영됩니다.");
             if (typeof onSaved === "function") await onSaved();
+            /* 등록·수정으로 승인 대기 건수가 바뀌면 탭 배지에도 바로 반영합니다. */
+            await Promise.resolve(ctx?.refreshAlertBadges?.()).catch(() => {});
             return true;
           } catch (error) {
             toast(data.errorMessage(error), "error");
@@ -389,6 +391,8 @@ export async function reviewExpenseWithConfirm({ ctx, site, expense, action, onD
     });
     toast(rejecting ? "지출을 거절했습니다." : "지출을 승인했습니다. 정산 합계에 반영됩니다.");
     if (typeof onDone === "function") await onDone();
+    /* 승인·거절로 승인 대기 건수가 줄면 탭 배지에도 바로 반영합니다. */
+    await Promise.resolve(ctx?.refreshAlertBadges?.()).catch(() => {});
     return true;
   } catch (error) {
     toast(data.errorMessage(error), "error");
@@ -416,6 +420,7 @@ export async function deleteExpenseWithConfirm({ ctx, site, expense, onDeleted =
     await data.deleteSiteExpense(expense.id);
     toast("지출 내역을 삭제했습니다.");
     if (typeof onDeleted === "function") await onDeleted();
+    await Promise.resolve(ctx?.refreshAlertBadges?.()).catch(() => {});
     return true;
   } catch (error) {
     toast(data.errorMessage(error), "error");
@@ -468,6 +473,8 @@ export function openSiteExpensesModal(ctx, site) {
     }
     if (!document.body.contains(host)) return;
     render();
+    /* 모달을 열어 불러온 지금의 승인 대기 건수를 탭 배지에 반영합니다. */
+    Promise.resolve(ctx?.refreshAlertBadges?.()).catch(() => {});
   }
 
   function render() {

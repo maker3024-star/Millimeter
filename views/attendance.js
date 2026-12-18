@@ -8,6 +8,7 @@ import * as ui from "../lib/ui.js";
 import { getPosition, evaluatePosition } from "../lib/geo.js";
 import { sitesForMember } from "../lib/proximity.js";
 import { unseenNoticeCount } from "./notices.js";
+import { badgeText } from "../lib/alerts.js";
 
 const { el, esc, icons, toast } = ui;
 const SITE_STORAGE_KEY = "mm-selected-site";
@@ -307,10 +308,10 @@ export async function renderAttendance(root, ctx) {
 
 /**
  * 출퇴근 화면의 ‘공지’ 버튼 — 누르면 공지 목록 화면으로 이동합니다.
- * 관리자에게는 아직 닫지 않은 공지 개수를 작은 배지로 보여 줍니다(선택).
+ * 아직 확인하지 않은 공지 개수를 작은 숫자 배지로 보여 줍니다(관리자·팀원 모두).
  */
 function noticeEntryButton(ctx) {
-  const count = ctx.isAdmin ? unseenNoticeCount(ctx.state.notices) : 0;
+  const count = unseenNoticeCount(ctx.state.notices);
   const btn = el(
     "button",
     {
@@ -323,7 +324,7 @@ function noticeEntryButton(ctx) {
     el("span", { class: "btn__icon", html: icons.notice }),
     "공지"
   );
-  const badge = el("span", { class: "notice-entry__badge", "data-notice-badge": "" }, count > 9 ? "9+" : String(count));
+  const badge = el("span", { class: "notice-entry__badge", "data-notice-badge": "", "aria-hidden": "true" }, badgeText(count));
   badge.hidden = count <= 0;
   btn.append(badge);
   btn.addEventListener("click", () => ctx.openNotices());

@@ -80,9 +80,16 @@ export function latestNotice(notices = []) {
   );
 }
 
-/** 아직 닫지 않은 공지 수 (출퇴근 화면 ‘공지’ 버튼의 관리자 배지) */
+/** 아직 확인하지 않은 공지 수 (출퇴근 화면 ‘공지’ 버튼의 숫자 배지 — 관리자·팀원 모두) */
 export function unseenNoticeCount(notices = []) {
   return (Array.isArray(notices) ? notices : []).filter((n) => n && n.id && !isNoticeSeen(n.id)).length;
+}
+
+/** 공지 목록을 열었을 때 불러온 공지들을 모두 ‘본 것’으로 기록합니다. */
+export function markAllNoticesSeen(notices = []) {
+  for (const notice of Array.isArray(notices) ? notices : []) {
+    if (notice && notice.id && !isNoticeSeen(notice.id)) markNoticeSeen(notice.id);
+  }
 }
 
 /** 공지 목록으로 이동 — 어디서 왔는지(prevTab)를 기억해 뒤로 가기에 씁니다. */
@@ -179,6 +186,12 @@ export async function renderNotices(root, ctx) {
     loadError = data.errorMessage(error);
   }
   if (!alive()) return;
+
+  /* 공지 목록 화면을 열었으니 불러온 공지들은 ‘본 것’으로 기록합니다 → 공지 버튼 배지 감소/해제 */
+  if (!loadError) {
+    markAllNoticesSeen(ctx.state.notices || []);
+    ctx.refreshBadges?.();
+  }
 
   const admin = canManageNotices(ctx);
   let filter = "all";

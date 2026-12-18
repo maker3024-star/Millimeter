@@ -597,6 +597,7 @@ export async function renderTeam(root, ctx) {
     try {
       await data.setMemberJobSeeking(member.uid, next);
       toast(next ? `‘${member.name}’ 님을 구직중으로 표시했습니다.` : `‘${member.name}’ 님의 구직중 표시를 껐습니다.`);
+      ctx.refreshBadges?.();
     } catch (error) {
       member.jobSeeking = before;
       applyJobSeekingButton(button, member);

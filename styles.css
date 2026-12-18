@@ -3257,24 +3257,43 @@ img.brand-mark--lg {
 
 .tabbar__item {
   position: relative;
+  min-width: 0;
+}
+
+.tabbar__label {
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
+/* 하단 탭 아이콘 우측 상단의 빨간 숫자 배지 (99+ 상한) */
+.tabbar__icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
 }
 
 .tabbar__badge {
   position: absolute;
-  top: 3px;
-  left: 50%;
-  transform: translateX(3px);
+  top: -5px;
+  right: -11px;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
   border-radius: 999px;
   background: var(--danger);
   color: #fff;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 17px;
+  letter-spacing: -0.02em;
   text-align: center;
+  white-space: nowrap;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.94);
+  pointer-events: none;
 }
 
 .segmented {

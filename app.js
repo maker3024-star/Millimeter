@@ -12,7 +12,8 @@ import { renderSites } from "./views/sites.js";
 import { renderTeam } from "./views/team.js";
 import { renderSettle } from "./views/settle.js";
 import { renderProfile } from "./views/profile.js";
-import { renderNotices, maybeShowNoticePopup, unseenNoticeCount } from "./views/notices.js";
+import { renderNotices, maybeShowNoticePopup, unseenNoticeCount, markAllNoticesSeen } from "./views/notices.js";
+import * as alerts from "./lib/alerts.js";
 
 const { $, el, icons, toast } = ui;
 
@@ -28,6 +29,10 @@ export const state = {
   blockedUsers: [],
   sites: [],
   notices: [],
+  /* 알림 숫자 배지 계산에 쓰는 지출 자료 (내 지출 · 팀장 승인 대기 · 관리자 전체 대기) */
+  alertData: { myExpenses: [], leaderPending: [], pendingExpensesAll: [] },
+  badgeCounts: null,
+  alertsReady: false,
   tab: "attendance",
   prevTab: "attendance",
   teamSegment: "members",
@@ -83,7 +88,7 @@ export async function reloadMembers() {
   state.blockedUsers = all.filter(
     (user) => user.status !== "approved" && user.status !== "pending"
   );
-  updateNav();
+  refreshBadgesSafe();
   return state.members;
 }
 
@@ -97,6 +102,7 @@ function timeOf(value) {
 
 export async function reloadSites() {
   state.sites = await data.listSites();
+  refreshBadgesSafe();
   return state.sites;
 }
 
@@ -104,7 +110,7 @@ export async function reloadSites() {
 export async function reloadNotices() {
   const list = await data.listNotices();
   state.notices = list;
-  updateNoticeBadge();
+  refreshBadgesSafe();
   return list;
 }
 
@@ -114,15 +120,139 @@ export function openNotices() {
   go("notices");
 }
 
-/** 출퇴근 화면 ‘공지’ 버튼의 관리자용 새 공지 배지 */
-function updateNoticeBadge() {
+/* ---------------- 알림 숫자 배지 ---------------- */
+
+function safeCall(task, label) {
+  return Promise.resolve()
+    .then(task)
+    .catch((error) => {
+      console.warn(label, error);
+      return null;
+    });
+}
+
+/** 내가 팀장인 현장 목록의 승인 대기 지출 */
+function leaderPendingOf(uid) {
+  const data_ = state.alertData || {};
+  if (Array.isArray(data_.leaderPending)) return data_.leaderPending;
+  return [];
+}
+
+/**
+ * 지출 자료를 새로 읽어 옵니다. (알림 배지 계산용)
+ *  - 내가 올린 지출: 승인/거절 결과 반응 확인
+ *  - 관리자: 전체 승인 대기 지출(정산 탭 배지) + 내가 팀장인 현장의 대기 지출(현장 탭 배지)
+ *  - 일반 팀원이 현장 팀장이면: 내가 팀장인 현장의 승인 대기 지출만
+ */
+export async function reloadAlerts() {
+  const profile = state.profile;
+  if (!profile?.uid) return state.alertData;
+  const uid = profile.uid;
+  const admin = isAdmin();
+
+  const myExpensesTask = typeof data.listMyExpenses === "function" ? safeCall(() => data.listMyExpenses(uid), "[alerts] 내 지출") : Promise.resolve([]);
+  const allPendingTask =
+    admin && typeof data.listPendingExpenses === "function"
+      ? safeCall(() => data.listPendingExpenses(), "[alerts] 승인 대기 지출")
+      : Promise.resolve(null);
+
+  const [myExpensesRaw, allPendingRaw] = await Promise.all([myExpensesTask, allPendingTask]);
+  const myExpenses = Array.isArray(myExpensesRaw) ? myExpensesRaw : [];
+  const allPending = Array.isArray(allPendingRaw) ? allPendingRaw : null;
+  const ledSiteIds = (state.sites || [])
+    .filter((site) => site && site.id && site.leaderUid === uid)
+    .map((site) => site.id);
+
+  let leaderPending = [];
+  if (admin && allPending) {
+    const ledSet = new Set(ledSiteIds);
+    leaderPending = allPending.filter((item) => item && ledSet.has(item.siteId) && item.status === "pending");
+  } else if (ledSiteIds.length && typeof data.listSiteExpenses === "function") {
+    const lists = await Promise.all(ledSiteIds.map((siteId) => safeCall(() => data.listSiteExpenses(siteId), "[alerts] 현장 지출")));
+    const seen = new Map();
+    for (const list of lists) {
+      for (const item of Array.isArray(list) ? list : []) {
+        if (item && item.id && item.status === "pending") seen.set(item.id, item);
+      }
+    }
+    leaderPending = [...seen.values()];
+  }
+
+  state.alertData = {
+    myExpenses,
+    leaderPending,
+    pendingExpensesAll: admin && allPending ? allPending.filter((item) => item && item.status === "pending") : [],
+  };
+  return state.alertData;
+}
+
+/** 지금 화면 상태로 배지 숫자를 계산합니다. */
+function computeBadgeCounts() {
+  const uid = state.profile?.uid || "";
+  if (!uid) return null;
+  return alerts.computeAlertCounts({
+    uid,
+    isAdmin: isAdmin(),
+    sites: state.sites,
+    members: state.members,
+    pendingUsers: state.pendingUsers,
+    unseenNotices: unseenNoticeCount(state.notices),
+    myExpenses: state.alertData?.myExpenses || [],
+    leaderPending: leaderPendingOf(uid),
+    allPending: state.alertData?.pendingExpensesAll || [],
+  });
+}
+
+/** 지금 보고 있는 화면에서 확인한 알림을 ‘본 것’으로 처리합니다. */
+function acknowledgeCurrentTab() {
+  const uid = state.profile?.uid;
+  if (!uid) return;
+  if (state.tab === "sites") {
+    alerts.acknowledgeAlerts(uid, "sites", { sites: state.sites, myExpenses: state.alertData?.myExpenses || [] });
+  } else if (state.tab === "team" && isAdmin()) {
+    alerts.acknowledgeAlerts(uid, "team", { members: state.members });
+  }
+}
+
+/**
+ * 탭·공지 버튼·폰 앱 아이콘 배지를 한꺼번에 맞춥니다.
+ * 상태가 바뀔 때마다(데이터 로딩, 화면 이동, 지출 처리 등) 부릅니다.
+ *  - acknowledge: 지금 보고 있는 탭에서 확인한 알림을 ‘본 것’으로 처리할지 (기본 true).
+ *    화면을 다시 그리지 않는 백그라운드 최신화에서는 false 로 부릅니다.
+ */
+export function refreshBadges({ acknowledge = true } = {}) {
+  if (!state.profile || !state.alertsReady) {
+    updateNav();
+    return state.badgeCounts;
+  }
+  if (acknowledge) acknowledgeCurrentTab();
+  const counts = computeBadgeCounts();
+  state.badgeCounts = counts;
+  updateNav(counts);
+  updateNoticeBadge(counts?.notices || 0);
+  alerts.syncAppBadge(counts?.total || 0);
+  return counts;
+}
+
+/** 부트(기준선 설정) 전이면 탭 활성 표시만 맞춥니다. */
+function refreshBadgesSafe() {
+  return refreshBadges();
+}
+
+/** 지출 처리·삭제 뒤: 지출 자료를 다시 읽고 배지를 맞춥니다. */
+export async function refreshAlertBadges() {
+  await reloadAlerts().catch(() => {});
+  return refreshBadges();
+}
+
+/** 출퇴근 화면 ‘공지’ 버튼의 새 공지 배지 (관리자·팀원 모두) */
+function updateNoticeBadge(count = unseenNoticeCount(state.notices)) {
   const btn = $('[data-role="notice-entry"]');
   if (!btn) return;
   const badge = btn.querySelector("[data-notice-badge]");
-  const count = isAdmin() ? unseenNoticeCount(state.notices) : 0;
   if (badge) {
     if (count > 0) {
-      badge.textContent = count > 9 ? "9+" : String(count);
+      badge.textContent = alerts.badgeText(count);
       badge.hidden = false;
     } else {
       badge.hidden = true;
@@ -134,6 +264,7 @@ function updateNoticeBadge() {
 
 export async function reloadAll() {
   await Promise.all([reloadMembers().catch(() => {}), reloadSites().catch(() => {})]);
+  await reloadAlerts().catch(() => {});
 }
 
 /**
@@ -176,13 +307,16 @@ export function context() {
     reloadMembers,
     reloadSites,
     reloadNotices,
+    reloadAlerts,
+    refreshBadges,
+    refreshAlertBadges,
     openNotices,
-    updateNoticeBadge,
+    updateNoticeBadge: refreshBadges,
     reloadAll,
     patchProfile,
     go,
     refresh: () => {
-      updateNav();
+      refreshBadges();
       return renderCurrentTab({ force: true });
     },
     setMonth: (month) => {
@@ -200,32 +334,40 @@ export function go(tab) {
   // 관리자는 하단 탭에 없지만 '내 정보' 화면도 열 수 있습니다.
   if (!allowedTabIds().includes(tab)) tab = "attendance";
   state.tab = tab;
-  updateNav();
+  /* 그 탭을 여는 순간 새 현장·모집중·지출 결과 반응·구직중 알림은 확인한 것으로 처리합니다. */
+  refreshBadges();
   if (location.hash !== `#/${tab}`) history.replaceState(null, "", `#/${tab}`);
   renderCurrentTab();
 }
 
-function updateNav() {
+function updateNav(counts = state.badgeCounts) {
   ui.$$("[data-tab]").forEach((btn) => {
     const active = btn.dataset.tab === state.tab;
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-current", active ? "page" : "false");
-    if (btn.dataset.tab === "team") updatePendingBadge(btn);
+    const count = counts?.tabs?.[btn.dataset.tab] || 0;
+    setTabBadge(btn, count);
   });
 }
 
-/** 팀원 탭에 승인 대기 건수 배지 */
-function updatePendingBadge(btn) {
-  const count = state.pendingUsers?.length || 0;
-  let badge = btn.querySelector(".tabbar__badge");
+/** 하단 탭 아이콘 우측 상단의 빨간 숫자 배지 (99+ 상한) */
+function setTabBadge(btn, count) {
+  const icon = btn.querySelector(".tabbar__icon") || btn;
+  let badge = icon.querySelector(".tabbar__badge");
+  const label = btn.querySelector(".tabbar__label")?.textContent || btn.dataset.tab || "";
   if (count > 0) {
     if (!badge) {
-      badge = el("span", { class: "tabbar__badge", "aria-label": `가입 승인 대기 ${count}건` });
-      btn.append(badge);
+      badge = el("span", { class: "tabbar__badge", "aria-hidden": "true" });
+      icon.append(badge);
     }
-    badge.textContent = count > 9 ? "9+" : String(count);
-  } else if (badge) {
-    badge.remove();
+    badge.textContent = alerts.badgeText(count);
+    btn.title = `${label} — 새 알림 ${count}건`;
+    btn.setAttribute("aria-label", `${label} — 새 알림 ${count}건`);
+  } else {
+    if (badge) badge.remove();
+    const plain = btn.querySelector(".tabbar__label")?.textContent || btn.dataset.tab || "";
+    btn.removeAttribute("title");
+    btn.setAttribute("aria-label", plain);
   }
 }
 
@@ -235,7 +377,7 @@ async function renderCurrentTab({ force = false } = {}) {
   // 권한이 바뀌었거나 주소(#/team 등)로 직접 들어온 경우 허용된 화면으로 되돌립니다.
   if (!allowedTabIds().includes(state.tab)) {
     state.tab = "attendance";
-    updateNav();
+    refreshBadges();
   }
   const token = (renderToken += 1);
   root.dataset.token = String(token);
@@ -387,7 +529,7 @@ function renderShell() {
   document.body.classList.add("is-ready");
   const fromHash = (location.hash || "").replace("#/", "");
   state.tab = VIEWS[fromHash] && allowedTabIds().includes(fromHash) ? fromHash : "attendance";
-  updateNav();
+  refreshBadges();
   renderCurrentTab();
 }
 
@@ -969,11 +1111,63 @@ function scheduleProximityCheck(delay = 800) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") scheduleProximityCheck(600);
+  if (document.visibilityState === "visible") {
+    scheduleProximityCheck(600);
+    scheduleBadgeRefresh(600);
+  }
 });
-window.addEventListener("focus", () => scheduleProximityCheck(600));
+window.addEventListener("focus", () => {
+  scheduleProximityCheck(600);
+  scheduleBadgeRefresh(600);
+});
+
+/* 알림 숫자 배지 최신화 — 앱이 다시 보일 때와 앱이 켜져 있는 동안(2분마다)
+   공지·현장·팀원·지출 자료를 조용히 다시 읽어 배지를 맞춥니다. */
+let badgeRefreshAt = 0;
+let badgeRefreshBusy = false;
+let badgeRefreshTimer = null;
+let badgeWatchStarted = false;
+
+async function refreshBadgeData({ force = false } = {}) {
+  if (!state.profile || !state.alertsReady || badgeRefreshBusy) return;
+  const now = Date.now();
+  if (!force && now - badgeRefreshAt < 8000) return;
+  badgeRefreshAt = now;
+  badgeRefreshBusy = true;
+  try {
+    await Promise.all([
+      reloadNotices().catch(() => {}),
+      reloadSites().catch(() => {}),
+      reloadMembers().catch(() => {}),
+    ]);
+    await reloadAlerts().catch(() => {});
+    /* 화면을 다시 그리지 않으므로 ‘확인 처리’는 하지 않고 숫자만 맞춥니다. */
+    refreshBadges({ acknowledge: false });
+  } finally {
+    badgeRefreshBusy = false;
+  }
+}
+
+function scheduleBadgeRefresh(delay = 500) {
+  if (!state.profile) return;
+  clearTimeout(badgeRefreshTimer);
+  badgeRefreshTimer = setTimeout(() => {
+    refreshBadgeData().catch((error) => console.warn("[badges]", error));
+  }, delay);
+}
+
+function startBadgeWatch() {
+  if (badgeWatchStarted) return;
+  badgeWatchStarted = true;
+  setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    refreshBadgeData().catch(() => {});
+  }, 120000);
+}
 
 async function bootAfterLogin() {
+  state.alertsReady = false;
+  state.badgeCounts = null;
   try {
     await reloadAll();
   } catch (error) {
@@ -985,8 +1179,22 @@ async function bootAfterLogin() {
     console.warn("[notices] 목록을 불러오지 못했습니다", error);
     state.notices = [];
   });
+  /* 알림 숫자 배지 기준선 — 이 기기에서 처음 쓰는 사용자라면 지금 있는 현장·모집중·
+     구직중·이미 처리된 지출을 ‘이미 본 것’으로 잡아 옛 데이터가 한꺼번에 뜨지 않게 합니다.
+     (지금 pending 가입·pending 지출·안 본 공지는 기준선과 상관없이 바로 표시됩니다) */
+  try {
+    alerts.ensureAlertBaseline(state.profile?.uid, {
+      sites: state.sites,
+      members: state.members,
+      myExpenses: state.alertData?.myExpenses || [],
+    });
+  } catch (error) {
+    console.warn("[alerts] 기준선을 잡지 못했습니다", error);
+  }
+  state.alertsReady = true;
   renderShell();
   scheduleProximityCheck(1200);
+  startBadgeWatch();
   /* 첫 화면(출퇴근)에 가장 최근 공지 1건을 팝업으로 — 본 적 있으면 뜨지 않습니다. */
   setTimeout(() => {
     try {
@@ -1016,6 +1224,9 @@ function routeAfterAuth(user) {
     state.allUsers = [];
     state.sites = [];
     state.notices = [];
+    state.alertData = { myExpenses: [], leaderPending: [], pendingExpensesAll: [] };
+    state.badgeCounts = null;
+    state.alertsReady = false;
     // 팀원 초대 링크(?join=1)로 들어왔으면 로그인 대신 회원가입 화면을 보여 줍니다.
     if (consumeJoinInvite()) renderSignup();
     else renderLogin();

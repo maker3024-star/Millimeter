@@ -76,6 +76,7 @@ export async function renderProfile(root, ctx) {
     try {
       await data.setMemberJobSeeking(profile.uid, next);
       toast(next ? "구직중으로 표시했습니다. 팀원 카드에 빨간불이 켜집니다." : "구직중 표시를 껐습니다.");
+      ctx.refreshBadges?.();
     } catch (error) {
       jobSeeking = before;
       applyJobSeekingButton();
