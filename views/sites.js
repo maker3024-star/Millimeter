@@ -10,6 +10,7 @@ import * as calc from "../lib/calc.js";
 import * as geo from "../lib/geo.js";
 import * as ui from "../lib/ui.js";
 import { canToggleRecruiting, isAdminUser } from "../lib/permissions.js";
+import { openSiteExpensesModal } from "./site-expenses.js";
 
 const { el, esc, icons, toast } = ui;
 
@@ -129,7 +130,14 @@ export async function renderSites(root, ctx) {
                 "지도 보기"
               )
             : null,
-          recruitingButton(site, ctx)
+          recruitingButton(site, ctx),
+          /* ‘지출 내역’ — 팀원은 본인 지출 등록·확인, 그 현장 팀장은 승인·거절·등록,
+             관리자(팀장 아님)는 조회만 합니다(일당·급여 비노출). */
+          el(
+            "button",
+            { class: "link-pill link-pill--expense expense-open-btn", type: "button", onclick: () => openSiteExpensesModal(ctx, site) },
+            "지출 내역"
+          )
         ),
         admin
           ? el("button", { class: "text-btn", type: "button", onclick: () => openSiteForm(site) }, "수정")
@@ -153,8 +161,8 @@ export async function renderSites(root, ctx) {
       "p",
       { class: "footnote" },
       admin
-        ? "현장을 삭제해도 지난 출퇴근 기록은 현장명과 함께 그대로 남습니다."
-        : "현장 추가·수정·삭제는 관리자만 할 수 있습니다. ‘모집중’은 그 현장의 팀장과 관리자만 바꿀 수 있습니다."
+        ? "현장을 삭제해도 지난 출퇴근 기록은 현장명과 함께 그대로 남습니다. 지출 내역은 그 현장의 팀장이 승인·거절하고, 팀원은 본인 지출을 올릴 수 있습니다."
+        : "현장 추가·수정·삭제는 관리자만 할 수 있습니다. ‘모집중’은 관리자와 그 현장의 팀장만, ‘지출 내역’은 팀원의 경우 본인 지출 등록·확인을, 팀장은 승인·거절을 할 수 있습니다."
     )
   );
 

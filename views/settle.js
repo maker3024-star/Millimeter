@@ -3,6 +3,8 @@
    - 팀원별 월 공수/예상 급여
    - 출퇴근 기록 수정(시각·현장·메모) + 수정 로그
    - 누락 기록 추가, CSV 내려받기
+   - 현장 상세의 ‘지출 내역’(식비 및 이동경비 / 부자재 및 기타잡비)
+     · 추가·수정·삭제는 그 현장의 팀장만(관리자는 조회 가능)
    - 일당(과 일당으로 계산한 예상 급여)은 관리자만 봅니다.
    ========================================================================= */
 
@@ -10,11 +12,23 @@ import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
 import { openRecordEditor } from "./record-edit.js";
-import { canEditRecord, findSite } from "../lib/permissions.js";
+import { canEditRecord, findSite, canManageSiteExpenses } from "../lib/permissions.js";
+import {
+  expenseTotals,
+  expenseSummaryBlock,
+  expenseItemRow,
+  expenseErrorBlock,
+  expenseRowActions,
+  expenseStatusMeta,
+  openExpenseEditor,
+  deleteExpenseWithConfirm,
+  reviewExpenseWithConfirm,
+} from "./site-expenses.js";
 
 const { el, esc, icons, toast } = ui;
 const DEFAULT_WAGE = 300000;
 const DOW_LABEL = ["일", "월", "화", "수", "목", "금", "토"];
+const expenseStatusLabel = (status) => expenseStatusMeta(status).label;
 
 /** 텍스트를 클립보드에 복사합니다. 클립보드 API가 막힌 환경에서는 예전 방식으로 한 번 더 시도합니다. */
 async function copyToClipboard(text) {
@@ -89,14 +103,17 @@ export async function renderSettle(root, ctx) {
       el("strong", { class: "settle-pay__value" }, calc.fmtWon(amount))
     );
 
-  /** 기본 인건비 · 반장 수당 · 총 합산 내역 (관리자만 보입니다) */
-  const payBreakdownBlock = ({ basicPay, allowance, totalPay, leaderLabel = "반장 수당", leaderSub = "", totalLabel = "총 합산 인건비", extraClass = "" }) => {
+  /** 기본 인건비 · 반장 수당 · 지출 내역 · 총 합산 내역 (관리자만 보입니다)
+   *  - expense 를 넘기면 ‘지출 내역’ 줄을 넣고, 총 합산에는 지출까지 더한 금액을 받습니다.
+   *  - 지출이 0원이어도 줄을 그대로 보여 레이아웃이 흔들리지 않게 합니다(expense: null 이면 줄 숨김). */
+  const payBreakdownBlock = ({ basicPay, allowance, expense = null, expenseSub = "", totalPay, leaderLabel = "반장 수당", leaderSub = "", totalLabel = "총 합산 인건비", extraClass = "" }) => {
     if (!seesWage()) return null;
     return el(
       "div",
       { class: `settle-pay ${extraClass}`.trim() },
       payRow("기본 인건비", "", basicPay),
       payRow(leaderLabel, leaderSub, allowance),
+      expense == null ? null : payRow("지출 내역", expenseSub, expense, "settle-pay__row--expense"),
       payRow(totalLabel, "", totalPay, "settle-pay__row--total")
     );
   };
@@ -121,6 +138,42 @@ export async function renderSettle(root, ctx) {
   let rangeEnd = "";
   /* 기간 카드에서 다시 그릴 요소들 */
   let rangeRefs = null;
+  /* 이 달 전체 현장 지출 내역 (siteExpenses) — 실패해도 정산 화면은 그대로 열립니다. */
+  let expenses = [];
+  let expenseError = "";
+  /* 정산 목록의 ‘전체 기록’ 카드 — 기본은 접힘(한 줄 요약), 펼치면 기간별로 조회합니다. */
+  let recordsOpen = false;
+  let listRangeStart = "";
+  let listRangeEnd = "";
+
+  /** 이 달 지출 내역 불러오기 — 실패(규칙 미게시 등)는 expenseError 에 담고 계속 진행합니다. */
+  async function loadExpenses() {
+    if (typeof data.listMonthExpenses !== "function") {
+      expenses = [];
+      expenseError = "";
+      return;
+    }
+    try {
+      expenses = (await data.listMonthExpenses(month)) || [];
+      expenseError = "";
+    } catch (error) {
+      expenses = [];
+      expenseError = data.errorMessage(error);
+    }
+  }
+
+  /** 현장 하나의 이 달 지출 목록 */
+  function expensesForSite(siteKey) {
+    if (!siteKey) return [];
+    return expenses.filter((item) => item.siteId === siteKey);
+  }
+
+  /** 합산 줄의 지출 내역 부제 — 승인 N건 · 승인 대기 N건 (승인분만 금액에 더합니다) */
+  function expenseSubText(approvedCount = 0, pendingCount = 0) {
+    return [approvedCount ? `승인 ${approvedCount}건` : "", pendingCount ? `승인 대기 ${pendingCount}건` : ""]
+      .filter(Boolean)
+      .join(" · ");
+  }
 
   try {
     await ctx.reloadMembers();
@@ -130,6 +183,8 @@ export async function renderSettle(root, ctx) {
   } catch (error) {
     loadError = data.errorMessage(error);
   }
+  /* 지출 내역은 따로 불러옵니다 — 보안 규칙이 아직 게시되지 않아도 정산 화면은 열려야 합니다. */
+  await loadExpenses();
   if (!alive()) return;
 
   const header = el(
@@ -226,6 +281,8 @@ export async function renderSettle(root, ctx) {
     detailWrap.replaceChildren(ui.loadingBlock("기록을 불러오는 중…"));
     memberCard.replaceChildren();
     siteWrap.replaceChildren();
+    listRangeStart = "";
+    listRangeEnd = "";
     try {
       records = withAllowance(await data.listMonthRecords(month));
       loadError = "";
@@ -233,6 +290,7 @@ export async function renderSettle(root, ctx) {
       loadError = data.errorMessage(error);
       toast(loadError, "error");
     }
+    await loadExpenses();
     draw();
   }
 
@@ -607,6 +665,8 @@ export async function renderSettle(root, ctx) {
       const basicPay = workers.reduce((sum, w) => sum + w.basicPay, 0);
       const leaderDays = workers.reduce((sum, w) => sum + w.leaderDays, 0);
       const allowance = workers.reduce((sum, w) => sum + w.allowance, 0);
+      const laborPay = basicPay + allowance;
+      const exp = expenseTotals(expensesForSite(group.key));
       result.push({
         key: group.key,
         name: group.name,
@@ -618,7 +678,13 @@ export async function renderSettle(root, ctx) {
         basicPay,
         leaderDays,
         allowance,
-        totalPay: basicPay + allowance,
+        laborPay,
+        expense: exp.total,
+        expenseMeal: exp.meal,
+        expenseMaterials: exp.materials,
+        expenseApproved: exp.approvedCount,
+        expensePending: exp.pendingCount,
+        totalPay: laborPay + exp.total,
       });
     }
     return result.sort((a, b) => b.gongsu - a.gongsu || a.name.localeCompare(b.name, "ko"));
@@ -631,6 +697,8 @@ export async function renderSettle(root, ctx) {
     const payBlock = payBreakdownBlock({
       basicPay: group.basicPay,
       allowance: group.allowance,
+      expense: expenseError ? null : group.expense,
+      expenseSub: expenseSubText(group.expenseApproved, group.expensePending),
       totalPay: group.totalPay,
       leaderSub: leaderSubText(
         group.key,
@@ -676,7 +744,8 @@ export async function renderSettle(root, ctx) {
         ),
         el("span", { class: "site-open__chev", "aria-hidden": "true", html: icons.chevronRight })
       ),
-      payBlock
+      payBlock,
+      expenseError ? el("p", { class: "settle-pay__note" }, "지출 내역을 불러오지 못해 지출을 뺀 합산입니다.") : null
     );
   }
 
@@ -736,13 +805,23 @@ export async function renderSettle(root, ctx) {
       (a, b) => b.days - a.days || a.name.localeCompare(b.name, "ko")
     );
     const leaderDays = leaderEntries.reduce((sum, entry) => sum + entry.days, 0);
+    const pay = calc.payWithAllowance(basicPay, leaderDays);
+    const exp = expenseTotals(expensesForSite(openSiteKey));
     return {
       people,
       days: closed.length,
       gongsu,
       leaderName: leaderTextOf(openSiteKey),
       leaderEntries,
-      ...calc.payWithAllowance(basicPay, leaderDays),
+      ...pay,
+      /* 지출 내역을 더한 현장 총 합산이 totalPay 입니다(인건비 합계는 laborPay). */
+      laborPay: pay.totalPay,
+      expense: exp.total,
+      expenseMeal: exp.meal,
+      expenseMaterials: exp.materials,
+      expenseApproved: exp.approvedCount,
+      expensePending: exp.pendingCount,
+      totalPay: pay.totalPay + exp.total,
     };
   }
 
@@ -990,11 +1069,14 @@ export async function renderSettle(root, ctx) {
         payBreakdownBlock({
           basicPay: summary.basicPay,
           allowance: summary.allowance,
+          expense: expenseError ? null : summary.expense,
+          expenseSub: expenseSubText(summary.expenseApproved, summary.expensePending),
           totalPay: summary.totalPay,
           leaderSub: leaderSubText(openSiteKey, summary.leaderEntries, summary.leaderDays),
           totalLabel: "현장 총 합산",
           extraClass: "settle-pay--detail",
-        })
+        }),
+        expenseError ? el("p", { class: "settle-pay__note" }, "지출 내역을 불러오지 못해 지출을 뺀 합산입니다.") : null
       ),
       el(
         "div",
@@ -1148,10 +1230,108 @@ export async function renderSettle(root, ctx) {
       ),
       head,
       membersCard,
+      /* ‘지출 내역’ 카드는 ‘이 현장 팀원별’ 바로 아래, ‘선택 기간 기록’ 바로 위에 놓입니다. */
+      expenseCardOfSite(openSiteKey, name),
       recordsCard
     );
 
     syncSiteDetail();
+  }
+
+  /* ---------------- 지출 내역 카드 (현장 상세, 관리자 화면) ----------------
+     · 승인된 지출만 합계에 넣고, 승인 대기·거절됨 건은 상태 배지로 구분해 보여 줍니다.
+     · 추가·승인·거절·수정·삭제는 그 현장의 팀장만(관리자라도 팀장이 아니면 조회만).
+     · 불러오기 실패(보안 규칙 미게시 등)에는 안내와 ‘다시 시도’ 버튼을 보여 줍니다. */
+
+  function expenseCardOfSite(siteKey, siteName) {
+    const site = findSite(ctx.sites, siteKey) || null;
+    const isRealSite = Boolean(site) && siteKey !== "_none";
+    const canManage = isRealSite && canManageSiteExpenses(ctx, site);
+    const list = expensesForSite(siteKey);
+
+    const head = el(
+      "div",
+      { class: "card__head site-expenses__head" },
+      el("h3", { class: "card__title" }, "지출 내역"),
+      canManage
+        ? el(
+            "button",
+            { class: "btn btn--soft btn--sm btn--inline site-expenses__add", type: "button", onclick: () => openSiteExpenseEditor(null) },
+            el("span", { class: "btn__icon", html: icons.plus }),
+            "지출 추가"
+          )
+        : null
+    );
+
+    const children = [head];
+    if (!isRealSite) {
+      children.push(el("p", { class: "muted small site-expenses__guide" }, "현장이 지정되지 않은 기록에는 지출 내역을 추가할 수 없습니다."));
+    } else if (!canManage) {
+      children.push(
+        el("p", { class: "muted small site-expenses__guide" }, `현재 팀장: ${leaderTextOf(siteKey)} · 팀장만 추가·승인·수정할 수 있습니다.`)
+      );
+    }
+
+    if (expenseError) {
+      children.push(expenseErrorBlock(expenseError, () => retryExpenses()));
+    } else {
+      children.push(expenseSummaryBlock(list));
+      children.push(
+        list.length
+          ? el(
+              "div",
+              { class: "expense-list" },
+              list.map((item) =>
+                expenseItemRow(item, {
+                  ...expenseRowActions(ctx, site, item),
+                  onApprove: (expense) =>
+                    reviewExpenseWithConfirm({ ctx, site, expense, action: "approve", onDone: () => refreshExpenses() }),
+                  onReject: (expense) =>
+                    reviewExpenseWithConfirm({ ctx, site, expense, action: "reject", onDone: () => refreshExpenses() }),
+                  onEdit: (expense) => openSiteExpenseEditor(expense),
+                  onDelete: (expense) =>
+                    deleteExpenseWithConfirm({
+                      ctx,
+                      site,
+                      expense,
+                      onDeleted: () => refreshExpenses(),
+                    }),
+                })
+              )
+            )
+          : el("p", { class: "expense-empty" }, "이 달에 기록된 지출이 없습니다.")
+      );
+    }
+
+    return el("section", { class: "card site-detail__expenses site-expenses" }, ...children);
+  }
+
+  function openSiteExpenseEditor(expense) {
+    const site = findSite(ctx.sites, openSiteKey) || null;
+    if (!site) {
+      toast("현장 정보를 찾지 못했습니다.", "error");
+      return;
+    }
+    openExpenseEditor({
+      ctx,
+      site,
+      month,
+      expense: expense || null,
+      onSaved: () => refreshExpenses(),
+    });
+  }
+
+  /** 지출 내역 다시 불러오기 → 화면을 다시 그립니다. */
+  async function refreshExpenses() {
+    await loadExpenses();
+    if (!alive()) return;
+    draw();
+  }
+
+  /** ‘다시 시도’ — 실패 안내를 유지한 채 다시 불러옵니다. */
+  async function retryExpenses() {
+    await refreshExpenses();
+    if (!expenseError) toast("지출 내역을 불러왔습니다.");
   }
 
   /** 기간 적용 — 이 달 밖으로 나가면 그 달 안으로 맞추고, 시작>종료는 서로 바꿉니다. */
@@ -1247,10 +1427,12 @@ export async function renderSettle(root, ctx) {
     }
   }
 
-  /** 현장 하나의 이 달 기록을 CSV로 (일당·기본 인건비·반장 수당·합산은 관리자만) */
+  /** 현장 하나의 이 달 기록을 CSV로 (일당·기본 인건비·반장 수당·지출 내역·합산은 관리자만) */
   function exportSiteSettlement(key, name) {
     const list = siteRecords(key);
     const summary = siteSummary(list);
+    const siteExpenseList = expensesForSite(key);
+    const exp = expenseTotals(siteExpenseList);
     const wageColumns = seesWage();
     const rows = [
       ["현장", name],
@@ -1262,6 +1444,9 @@ export async function renderSettle(root, ctx) {
     if (wageColumns) {
       rows.push(["기본 인건비", summary.basicPay]);
       rows.push([`반장 수당 (${leaderSubText(key, summary.leaderEntries, summary.leaderDays)})`, summary.allowance]);
+      rows.push(["지출 내역 (승인)", exp.total]);
+      rows.push(["  식비 및 이동경비", exp.meal]);
+      rows.push(["  부자재 및 기타잡비", exp.materials]);
       rows.push(["현장 총 합산", summary.totalPay]);
     }
     rows.push(
@@ -1283,6 +1468,20 @@ export async function renderSettle(root, ctx) {
       line.push(record.memo || "");
       rows.push(line);
     }
+    rows.push([], ["지출 내역 상세"], ["날짜", "종류", "내용", "지출한 팀원", "상태", "금액"]);
+    if (siteExpenseList.length) {
+      for (const item of siteExpenseList) {
+        rows.push([
+          item.date,
+          data.expenseCategoryLabel(item.category),
+          item.memo,
+          item.userName || "",
+          expenseStatusLabel(item.status),
+          item.amount,
+        ]);
+      }
+    }
+    rows.push(["승인 지출 합계", "", "", "", "", exp.total]);
     const safeName = String(name).replace(/[\\/:*?"<>|]/g, "_").trim() || "현장";
     ui.downloadText(`정산_현장_${safeName}_${month}.csv`, ui.toCsv(rows));
     toast("현장 기록 CSV를 내려받았습니다.");
@@ -1308,9 +1507,13 @@ export async function renderSettle(root, ctx) {
     const totalBasic = rows.reduce((sum, r) => sum + r.basicPay, 0);
     const totalLeaderDays = rows.reduce((sum, r) => sum + r.leaderDays, 0);
     const totalAllowance = rows.reduce((sum, r) => sum + r.allowance, 0);
-    const totalPay = totalBasic + totalAllowance;
+    const totalLabor = totalBasic + totalAllowance;
+    /* 승인된 지출만 합산합니다 — 승인 대기·거절됨 건은 건수만 따로 보여 줍니다. */
+    const monthExpenseTotals = expenseTotals(expenses);
+    const totalExpense = monthExpenseTotals.total;
+    const totalPay = totalLabor + (expenseError ? 0 : totalExpense);
 
-    totalsCard.replaceChildren(
+    const totalsChildren = [
       el(
         "div",
         { class: "summary-grid" },
@@ -1327,17 +1530,25 @@ export async function renderSettle(root, ctx) {
           el("div", { class: "summary-grid__value" }, el("strong", {}, String(totalDays)), el("span", { class: "unit" }, "일"))
         )
       ),
-      /* 상단 전체 합산 내역 — 기본 인건비 + 반장 수당 = 총 합산 인건비 (관리자만) */
+      /* 상단 전체 합산 내역 — 기본 인건비 + 반장 수당 + 지출 내역(승인분) = 전체 총 합산 (관리자만) */
       payBreakdownBlock({
         basicPay: totalBasic,
         allowance: totalAllowance,
+        expense: expenseError ? null : totalExpense,
+        expenseSub: expenseSubText(monthExpenseTotals.approvedCount, monthExpenseTotals.pendingCount),
         totalPay,
         leaderLabel: `반장 수당 (총 ${totalLeaderDays}건)`,
         leaderSub: `12만 원 × ${totalLeaderDays}일`,
-        totalLabel: "총 합산 인건비",
+        totalLabel: "전체 총 합산",
         extraClass: "settle-pay--total",
-      })
-    );
+      }),
+    ];
+    if (expenseError) {
+      totalsChildren.push(
+        el("p", { class: "settle-pay__note" }, "지출 내역을 불러오지 못해 지출을 뺀 합산입니다. 현장 상세의 ‘지출 내역’ 카드에서 다시 시도할 수 있습니다.")
+      );
+    }
+    totalsCard.replaceChildren(...totalsChildren.filter(Boolean));
 
     /* 팀원별 */
     const visibleRows = showEmptyMembers ? rows : rows.filter((row) => row.records.length);
@@ -1416,59 +1627,171 @@ export async function renderSettle(root, ctx) {
       );
     }
 
-    /* 기록 목록 */
-    const filtered = filterUid === "all" ? records : records.filter((r) => r.uid === filterUid);
+    /* 기록 목록 — 기본은 접힌 한 줄 요약, 펼치면 기간별로 조회 */
+    drawRecordCard();
+  }
+
+  /** 정산 목록의 ‘전체 기록’ 카드 — 기본은 접힘(전체 기록 · N건 [펼치기 ▾]).
+   *  펼치면 기간 선택(시작일·종료일·이번 달/최근 7일/월 전체)과 기간 안의 기록만 보여 줍니다. */
+  function drawRecordCard() {
+    const bounds = monthBounds(month);
+    if (!listRangeStart || listRangeStart < bounds.first || listRangeStart > bounds.last) listRangeStart = bounds.first;
+    if (!listRangeEnd || listRangeEnd < bounds.first || listRangeEnd > bounds.last) listRangeEnd = bounds.last;
+    if (listRangeStart > listRangeEnd) {
+      const swap = listRangeStart;
+      listRangeStart = listRangeEnd;
+      listRangeEnd = swap;
+    }
+
     const memberName = (record) =>
       ctx.members.find((m) => m.uid === record.uid)?.name || record.memberName || "(이름 없음)";
-    recordCard.replaceChildren(
+    const baseList = filterUid === "all" ? records : records.filter((r) => r.uid === filterUid);
+    const filtered = baseList.filter((record) => {
+      const key = record.date || calc.dayKey(record.checkIn) || "";
+      return key && key >= listRangeStart && key <= listRangeEnd;
+    });
+    const title = filterUid === "all" ? "전체 기록" : `${memberName({ uid: filterUid })} 기록`;
+
+    const toggle = el(
+      "button",
+      {
+        class: "record-toggle",
+        type: "button",
+        "aria-expanded": recordsOpen ? "true" : "false",
+        "aria-controls": "record-list-body",
+        onclick: () => {
+          recordsOpen = !recordsOpen;
+          drawRecordCard();
+        },
+      },
+      el(
+        "span",
+        { class: "record-toggle__text" },
+        el("span", { class: "card__title" }, title),
+        el("span", { class: "record-toggle__count" }, `· ${filtered.length}건`)
+      ),
+      el(
+        "span",
+        { class: "record-toggle__action" },
+        recordsOpen ? "접기" : "펼치기",
+        el("span", { class: "record-toggle__chev", "aria-hidden": "true", html: recordsOpen ? "▴" : "▾" })
+      )
+    );
+
+    const head = el("div", { class: "card__head record-card__head" }, toggle);
+    if (!recordsOpen) {
+      recordCard.replaceChildren(head);
+      return;
+    }
+
+    const startInput = el("input", {
+      class: "range-date__input",
+      type: "date",
+      name: "recordRangeStart",
+      value: listRangeStart,
+      min: bounds.first,
+      max: bounds.last,
+      "aria-label": "기록 조회 시작일",
+    });
+    const endInput = el("input", {
+      class: "range-date__input",
+      type: "date",
+      name: "recordRangeEnd",
+      value: listRangeEnd,
+      min: bounds.first,
+      max: bounds.last,
+      "aria-label": "기록 조회 종료일",
+    });
+    startInput.addEventListener("change", () => applyRecordRange(startInput.value, endInput.value));
+    endInput.addEventListener("change", () => applyRecordRange(startInput.value, endInput.value));
+
+    const presets = el("div", { class: "range-presets", role: "group", "aria-label": "기록 조회 기간 빠른 선택" });
+    for (const preset of [
+      { label: "이번 달", range: defaultRange(month) },
+      { label: "최근 7일", range: lastDaysRange(month, 7) },
+      { label: "월 전체", range: { start: bounds.first, end: bounds.last } },
+    ]) {
+      presets.append(
+        el(
+          "button",
+          {
+            class: `range-preset ${preset.range.start === listRangeStart && preset.range.end === listRangeEnd ? "is-active" : ""}`.trim(),
+            type: "button",
+            onclick: () => applyRecordRange(preset.range.start, preset.range.end),
+          },
+          preset.label
+        )
+      );
+    }
+
+    const rangeBlock = el(
+      "div",
+      { class: "record-range" },
       el(
         "div",
-        { class: "card__head" },
-        el("h3", { class: "card__title" }, filterUid === "all" ? "전체 기록" : `${memberName({ uid: filterUid })} 기록`),
-        el("span", { class: "muted small" }, `${filtered.length}건`)
+        { class: "range-dates" },
+        el("label", { class: "range-date" }, el("span", { class: "range-date__label" }, "시작"), startInput),
+        el("span", { class: "range-tilde", "aria-hidden": "true" }, "~"),
+        el("label", { class: "range-date" }, el("span", { class: "range-date__label" }, "종료"), endInput)
       ),
-      filtered.length
-        ? el(
+      presets
+    );
+
+    const listEl = filtered.length
+      ? el("div", { class: "record-list" }, filtered.map((record) => recordRow(record, memberName)))
+      : baseList.length
+        ? ui.emptyBlock(icons.calendar, "이 기간에는 기록이 없습니다", "기간을 넓히거나 다른 날짜를 확인해 보세요.")
+        : ui.emptyBlock(icons.calendar, "이 달 기록이 없습니다");
+
+    recordCard.replaceChildren(head, el("div", { class: "record-body", id: "record-list-body" }, rangeBlock, listEl));
+  }
+
+  /** ‘전체 기록’ 카드의 기간 적용 — 이 달 안으로 맞추고, 시작>종료면 서로 바꿉니다. */
+  function applyRecordRange(start, end) {
+    const bounds = monthBounds(month);
+    let s = start && start >= bounds.first && start <= bounds.last ? start : bounds.first;
+    let e = end && end >= bounds.first && end <= bounds.last ? end : bounds.last;
+    if (s > e) {
+      const swap = s;
+      s = e;
+      e = swap;
+    }
+    listRangeStart = s;
+    listRangeEnd = e;
+    drawRecordCard();
+  }
+
+  /** 기록 한 줄 — 누르면 그 기록을 고치거나(팀장) 관리 메뉴(관리자)를 엽니다. */
+  function recordRow(record, memberName) {
+    const inner = [
+      el(
+        "div",
+        { class: "record-row__date" },
+        el("strong", {}, `${Number((record.date || "").slice(8, 10)) || "-"}일`),
+        el("span", {}, memberName(record))
+      ),
+      el(
+        "div",
+        { class: "record-row__main" },
+        el("span", { class: "record-row__site" }, record.siteName || "현장 미지정"),
+        el("span", { class: "record-row__time" }, `${calc.timeHM(record.checkIn)} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`)
+      ),
+      el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`)
+    ];
+    const editable = canEdit(record);
+    return el(
+      "div",
+      { class: "record-row record-row--admin" },
+      editable
+        ? el("button", { class: "record-row__tap", type: "button", onclick: () => openEditRecord(record) }, ...inner)
+        : el(
             "div",
-            { class: "record-list" },
-            filtered.map((record) => {
-              const inner = [
-                el(
-                  "div",
-                  { class: "record-row__date" },
-                  el("strong", {}, `${Number((record.date || "").slice(8, 10)) || "-"}일`),
-                  el("span", {}, memberName(record))
-                ),
-                el(
-                  "div",
-                  { class: "record-row__main" },
-                  el("span", { class: "record-row__site" }, record.siteName || "현장 미지정"),
-                  el("span", { class: "record-row__time" }, `${calc.timeHM(record.checkIn)} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`)
-                ),
-                el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`)
-              ];
-              const editable = canEdit(record);
-              return el(
-                "div",
-                { class: "record-row record-row--admin" },
-                editable
-                  ? el(
-                      "button",
-                      { class: "record-row__tap", type: "button", onclick: () => openEditRecord(record) },
-                      ...inner
-                    )
-                  : el(
-                      "div",
-                      { class: "record-row__tap record-row__tap--readonly", title: "이 현장의 팀장만 기록을 수정할 수 있습니다.", onclick: () => openEditRecord(record) },
-                      ...inner
-                    ),
-                seesWage()
-                  ? el("span", { class: "record-row__lock", title: "기록 관리", onclick: () => openRecordMenu(record) }, "⋯")
-                  : null
-              );
-            })
-          )
-        : ui.emptyBlock(icons.calendar, "이 달 기록이 없습니다")
+            { class: "record-row__tap record-row__tap--readonly", title: "이 현장의 팀장만 기록을 수정할 수 있습니다.", onclick: () => openEditRecord(record) },
+            ...inner
+          ),
+      seesWage()
+        ? el("span", { class: "record-row__lock", title: "기록 관리", onclick: () => openRecordMenu(record) }, "⋯")
+        : null
     );
   }
 
@@ -1654,25 +1977,45 @@ export async function renderSettle(root, ctx) {
 
   function exportSettlement() {
     const wageColumns = seesWage();
+    /* 승인된 지출만 합산합니다. 승인 대기·거절됨 건은 상세 목록에 상태와 함께만 남깁니다. */
+    const monthExpense = expenseTotals(expenses);
+    const monthExpenseTotal = monthExpense.total;
+    const expenseLines = () => {
+      const lines = [[], ["지출 내역 상세"], ["현장", "날짜", "종류", "내용", "지출한 팀원", "상태", "금액"]];
+      for (const item of expenses) {
+        const siteName = findSite(ctx.sites, item.siteId)?.name || item.siteName || "현장 미지정";
+        lines.push([
+          siteName,
+          item.date,
+          data.expenseCategoryLabel(item.category),
+          item.memo,
+          item.userName || "",
+          expenseStatusLabel(item.status),
+          item.amount,
+        ]);
+      }
+      lines.push(["승인 지출 합계", "", "", "", "", "", monthExpenseTotal]);
+      return lines;
+    };
     if (groupBy === "site") {
-      /* 현장별: 현장 → 사람 순서로 일수·공수(관리자는 일당·기본 인건비·반장 수당·합산 금액도) */
+      /* 현장별: 현장 → 사람 순서로 일수·공수(관리자는 일당·기본 인건비·반장 수당·지출 내역·합산 금액도) */
       const groups = siteGroups();
       const rows = [
         wageColumns
-          ? ["현장", "이름", "출근일수", "총공수", "일당", "기본 인건비", "반장 일수", "반장 수당", "합산 금액"]
+          ? ["현장", "이름", "출근일수", "총공수", "일당", "기본 인건비", "반장 일수", "반장 수당", "지출 내역", "합산 금액"]
           : ["현장", "이름", "출근일수", "총공수"],
       ];
       for (const group of groups) {
         for (const worker of group.workers) {
           const line = [group.name, worker.name, worker.days, calc.fmtGongsu(worker.totalGongsu)];
           if (wageColumns) {
-            line.push(worker.wage, worker.basicPay, worker.leaderDays, worker.allowance, worker.totalPay);
+            line.push(worker.wage, worker.basicPay, worker.leaderDays, worker.allowance, "", worker.totalPay);
           }
           rows.push(line);
         }
         const total = ["소계", `${group.people}명`, group.days, calc.fmtGongsu(group.gongsu)];
         if (wageColumns) {
-          total.push("", group.basicPay, group.leaderDays, group.allowance, group.totalPay);
+          total.push("", group.basicPay, group.leaderDays, group.allowance, group.expense, group.totalPay);
         }
         rows.push(total);
       }
@@ -1680,10 +2023,12 @@ export async function renderSettle(root, ctx) {
         const grandBasic = groups.reduce((sum, g) => sum + g.basicPay, 0);
         const grandLeaderDays = groups.reduce((sum, g) => sum + g.leaderDays, 0);
         const grandAllowance = groups.reduce((sum, g) => sum + g.allowance, 0);
+        const grandExpense = groups.reduce((sum, g) => sum + g.expense, 0);
         const grandTotal = groups.reduce((sum, g) => sum + g.totalPay, 0);
         rows.push([]);
-        rows.push(["총 합산", "", "", "", "", grandBasic, grandLeaderDays, grandAllowance, grandTotal]);
+        rows.push(["총 합산", "", "", "", "", grandBasic, grandLeaderDays, grandAllowance, grandExpense, grandTotal]);
       }
+      rows.push(...expenseLines());
       ui.downloadText(`정산_현장별_${month}.csv`, ui.toCsv(rows));
       toast("현장별 정산 CSV를 내려받았습니다.");
       return;
@@ -1709,18 +2054,24 @@ export async function renderSettle(root, ctx) {
       rows.push(line);
     }
     if (wageColumns) {
+      const memberBasic = memberList.reduce((sum, r) => sum + r.basicPay, 0);
+      const memberLeaderDays = memberList.reduce((sum, r) => sum + r.leaderDays, 0);
+      const memberAllowance = memberList.reduce((sum, r) => sum + r.allowance, 0);
+      const memberLabor = memberList.reduce((sum, r) => sum + r.totalPay, 0);
       rows.push([
-        "총 합산",
+        "총 합산 인건비",
         "",
         memberList.reduce((sum, r) => sum + r.days, 0),
         calc.fmtGongsu(memberList.reduce((sum, r) => sum + r.totalGongsu, 0)),
         "",
-        memberList.reduce((sum, r) => sum + r.basicPay, 0),
-        memberList.reduce((sum, r) => sum + r.leaderDays, 0),
-        memberList.reduce((sum, r) => sum + r.allowance, 0),
-        memberList.reduce((sum, r) => sum + r.totalPay, 0),
+        memberBasic,
+        memberLeaderDays,
+        memberAllowance,
+        memberLabor,
         "",
       ]);
+      rows.push(["지출 내역 (승인)", "", "", "", "", "", "", "", monthExpenseTotal, ""]);
+      rows.push(["전체 총 합산", "", "", "", "", "", "", "", memberLabor + monthExpenseTotal, ""]);
     }
     rows.push([]);
     rows.push(["상세 기록"]);
@@ -1737,6 +2088,7 @@ export async function renderSettle(root, ctx) {
         record.memo || "",
       ]);
     }
+    rows.push(...expenseLines());
     ui.downloadText(`정산_${month}.csv`, ui.toCsv(rows));
     toast("정산 CSV를 내려받았습니다.");
   }

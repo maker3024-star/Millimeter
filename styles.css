@@ -3733,3 +3733,482 @@ img.brand-mark--lg {
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+
+/* =========================================================================
+   현장 지출 내역 — 정산 → 현장 상세 카드 · 현장 탭 ‘지출 내역’ 모달
+   ========================================================================= */
+
+.site-detail__expenses {
+  gap: 10px;
+}
+
+.site-expenses__head {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.site-expenses__head .btn {
+  flex: 0 0 auto;
+}
+
+.site-expenses__add .btn__icon,
+.expense-add-btn .btn__icon {
+  width: 15px;
+  height: 15px;
+}
+
+.site-expenses__add .btn__icon svg,
+.expense-add-btn .btn__icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.site-expenses__guide {
+  margin: 0;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.expense-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #f7faf9;
+}
+
+.expense-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.expense-summary__cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.expense-summary__label {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.expense-summary__value {
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.expense-summary__value--materials {
+  color: #2452a6;
+}
+
+.expense-summary__total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.expense-summary__total-label {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--ink);
+}
+
+.expense-summary__total-value {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--green);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.expense-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.expense-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcfd;
+}
+
+.expense-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.expense-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.expense-badge--meal {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.expense-badge--materials {
+  background: #e8effb;
+  color: #2452a6;
+}
+
+.expense-item__amount {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.expense-item__memo {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.expense-item__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.expense-item__date {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.expense-item__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.expense-item__actions .text-btn {
+  padding: 2px 0;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.expense-empty {
+  padding: 10px 2px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
+  word-break: keep-all;
+}
+
+.expense-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--danger-soft);
+}
+
+.expense-error__title {
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--danger);
+}
+
+.expense-error__text {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.expense-error__retry {
+  align-self: flex-start;
+}
+
+.expense-monthbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.expense-monthbar__label {
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.expense-list__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.site-expenses-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 현장 카드의 ‘지출 내역’ 버튼 (그 현장의 팀장에게만 보임) */
+.link-pill--expense {
+  background: var(--green-soft);
+  border-color: var(--green-line);
+  color: var(--green-700);
+  font-weight: 700;
+}
+
+.link-pill--expense:active {
+  background: var(--green-line);
+}
+
+/* 합산 줄 아래 안내 (지출 내역을 불러오지 못했을 때) */
+.settle-pay__note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* 정산 목록 ‘전체 기록’ — 기본 접힘 + 기간별 조회 */
+.record-card__head {
+  display: block;
+}
+
+.record-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+}
+
+.record-toggle__text {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.record-toggle__count {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.record-toggle__action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #f2f6f8;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.record-toggle__chev {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.record-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.record-range {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 지출 상태 배지 — 승인 대기 / 승인됨 / 거절됨 */
+.expense-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.expense-status--pending {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.expense-status--approved {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.expense-status--rejected {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.expense-summary__pending {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.expense-summary__total-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.expense-item {
+  min-width: 0;
+}
+
+.expense-item__head {
+  flex-wrap: wrap;
+}
+
+.expense-item__head .expense-item__amount {
+  margin-left: auto;
+}
+
+.expense-item__foot {
+  flex-wrap: wrap;
+}
+
+.expense-item__who {
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.expense-item__actions {
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.expense-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.expense-action--approve {
+  background: var(--green);
+  color: #fff;
+}
+
+.expense-action--approve:active {
+  background: var(--green-700);
+}
+
+.expense-action--reject {
+  background: #fff;
+  border-color: var(--line-strong);
+  color: var(--danger);
+}
+
+.expense-action--reject:active {
+  background: var(--danger-soft);
+}
+
+.expense-item--pending {
+  border-color: #eed9b4;
+  background: #fffdf8;
+}
+
+.expense-item--rejected {
+  background: #fbfbfc;
+}
+
+.expense-item--rejected .expense-item__memo,
+.expense-item--rejected .expense-item__amount {
+  color: var(--muted);
+}
+
+/* 팀원 관리 카드 — 연락처 + ‘복사’ 버튼 (계좌 정보는 목록에 표시하지 않음) */
+.member-meta__phone {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.member-meta__phone .copy-btn {
+  padding: 2px 8px;
+}

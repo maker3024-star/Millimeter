@@ -130,52 +130,44 @@ async function shareInviteLink() {
   else toast(`링크를 복사하지 못했습니다. 주소를 길게 눌러 복사해 주세요: ${url}`, "error");
 }
 
-/* ---------------- 계좌번호 복사 ---------------- */
+/* ---------------- 연락처 복사 ---------------- */
 
-/** 계좌번호만 복사합니다(은행 앱에 그대로 붙여넣을 수 있게). */
-async function copyAccountNumber(member) {
-  const value = String(member.accountNumber || "").trim();
+/** 연락처 번호만 복사합니다(문자·전화 앱에 그대로 붙여넣을 수 있게). */
+async function copyPhoneNumber(member) {
+  const value = String(member.phone || "").trim();
   if (!value) {
-    toast("계좌번호가 등록되어 있지 않습니다.", "error");
+    toast("연락처가 등록되어 있지 않습니다.", "error");
     return;
   }
-  if (await copyText(value)) toast("계좌번호를 복사했어요.");
-  else toast(`계좌번호를 복사하지 못했습니다. 길게 눌러 복사해 주세요: ${value}`, "error");
+  if (await copyText(value)) toast("연락처를 복사했습니다");
+  else toast(`연락처를 복사하지 못했습니다. 길게 눌러 복사해 주세요: ${value}`, "error");
 }
 
-/** 계좌 정보 한 줄 + ‘복사’ 버튼 (계좌번호가 있을 때만) */
-function accountLine(member) {
-  if (!member.bankName && !member.accountNumber) return null;
+/** 연락처 옆 ‘복사’ 버튼 — 연락처가 등록되어 있을 때만 보입니다. */
+function phoneCopyButton(member) {
+  const value = String(member.phone || "").trim();
+  if (!value) return null;
   return el(
-    "span",
-    { class: "member-meta__account" },
-    el(
-      "span",
-      { class: "member-meta__account-text" },
-      `${member.bankName ? `${member.bankName} ` : ""}${member.accountNumber || "계좌번호 미등록"}`,
-      member.accountHolder ? el("span", { class: "member-meta__holder" }, ` (${member.accountHolder})`) : null
-    ),
-    member.accountNumber
-      ? el(
-          "button",
-          {
-            class: "copy-btn",
-            type: "button",
-            title: "계좌번호를 복사합니다",
-            "aria-label": `${member.name} 계좌번호 복사`,
-            onclick: (event) => {
-              // 카드 전체 클릭(수정 시트 등)으로 번지지 않게 막습니다.
-              event.stopPropagation();
-              event.preventDefault();
-              copyAccountNumber(member);
-            },
-          },
-          el("span", { class: "copy-btn__icon", html: icons.copy }),
-          "복사"
-        )
-      : null
+    "button",
+    {
+      class: "copy-btn phone-copy-btn",
+      type: "button",
+      title: "연락처를 복사합니다",
+      "aria-label": `${member.name} 연락처 복사`,
+      onclick: (event) => {
+        // 카드 전체 클릭(수정 시트 등)으로 번지지 않게 막습니다.
+        event.stopPropagation();
+        event.preventDefault();
+        copyPhoneNumber(member);
+      },
+    },
+    el("span", { class: "copy-btn__icon", html: icons.copy, "aria-hidden": "true" }),
+    "복사"
   );
 }
+
+/* 계좌 정보(은행명·예금주·계좌번호)는 팀원 관리 목록에 보여 주지 않습니다.
+   계좌번호 확인·복사는 정산 → 현장 상세(이 현장 팀원별 · 팀원 정보 모달)와 팀원별 정산에서 합니다. */
 
 export async function renderTeam(root, ctx) {
   const token = root.dataset.token;
@@ -316,7 +308,9 @@ export async function renderTeam(root, ctx) {
           el(
             "div",
             { class: "member-meta" },
-            user.phone ? el("span", {}, user.phone) : el("span", { class: "muted" }, "연락처 없음"),
+            user.phone
+              ? el("span", { class: "member-meta__phone" }, user.phone, phoneCopyButton(user))
+              : el("span", { class: "muted" }, "연락처 없음"),
             el("span", {}, `신청 ${when(user.createdAt)}`)
           ),
           el(
@@ -472,7 +466,7 @@ export async function renderTeam(root, ctx) {
           : el(
               "p",
               { class: "footnote" },
-              "연락처·계좌는 ‘복사’로 바로 쓸 수 있습니다. 내 정보는 ‘내 정보’에서 직접 고칠 수 있습니다."
+              "연락처는 ‘복사’로 바로 쓸 수 있습니다. 계좌번호는 정산 → 현장 상세의 ‘이 현장 팀원별’과 ‘ⓘ 정보’에서 확인·복사합니다. 내 정보는 ‘내 정보’에서 직접 고칠 수 있습니다."
             ),
         seesWage()
           ? el(
@@ -523,10 +517,10 @@ export async function renderTeam(root, ctx) {
         "div",
         { class: "member-meta" },
         seesWage() ? el("span", { class: "member-meta__wage" }, `일당 ${calc.fmtWon(member.dailyWage)}`) : null,
-        member.phone ? el("span", {}, member.phone) : null,
+        /* 연락처 + ‘복사’ 버튼(연락처가 있을 때만). 계좌 정보는 이 목록에 보여 주지 않습니다. */
+        member.phone ? el("span", { class: "member-meta__phone" }, member.phone, phoneCopyButton(member)) : null,
         member.birthDate ? el("span", {}, `생년월일 ${member.birthDate}`) : null,
-        member.region ? el("span", {}, `지역 ${member.region}`) : null,
-        accountLine(member)
+        member.region ? el("span", {}, `지역 ${member.region}`) : null
       ),
       member.status === "rejected" && member.statusNote ? el("p", { class: "site-card__notes" }, `거절 사유: ${member.statusNote}`) : null,
       member.notes ? el("p", { class: "site-card__notes" }, member.notes) : null,
