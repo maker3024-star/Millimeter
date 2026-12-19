@@ -1,0 +1,651 @@
+/* =========================================================================
+   현장 정산서 양식 — 업체·소비자 전달용 (미리보기 · 텍스트 복사/공유 · PDF/인쇄)
+   -------------------------------------------------------------------------
+   - 정산 → 현장 상세 상단의 ‘정산서 양식’ 버튼으로 열립니다(관리자 전용).
+   - 지금 고른 기간(현장 상세의 기간 시작일~종료일)과 그 현장의 기록·지출을 기준으로 만듭니다.
+   - 외부로 나가는 문서라 내부 정산 정보는 넣지 않습니다:
+       · 팀원 계좌번호 · 개인별 일당 단가 · ‘반장 수당’ 같은 내부 정산 명목
+       · 승인 대기·거절된 지출 (승인된 지출만 포함)
+   - 양식 모드 두 가지:
+       · 소비자용 — 간편 요약: 목공 인건비 · 식비 및 이동경비 · 부자재 및 기타잡비 · 총 합계
+       · 업체용   — 위 요약 + 날짜별 출역 인원·공수 + 지출 세부 내역(날짜·내용·금액, 승인분)
+                    (출역자 이름은 옵션으로 포함 여부를 고를 수 있습니다 — 기본 숨김)
+   - 전달 방법 두 가지:
+       · 복사하기 / 공유하기 — 카톡·문자에 붙여넣기 좋은 정돈된 텍스트
+       · PDF / 인쇄 — #statement-print-root 로 문서를 인쇄용으로 따로 옮기고
+                       @media print 에서 앱 화면·모달을 모두 숨겨 A4 문서로 인쇄·PDF 저장
+   ========================================================================= */
+
+import * as calc from "../lib/calc.js";
+import * as ui from "../lib/ui.js";
+
+const { el, toast } = ui;
+
+/** 일당이 등록되지 않은 팀원의 계산 기준 — settle.js 와 같은 기본 일당(내부 계산용, 문서에는 표시 안 함) */
+const DEFAULT_WAGE = 300000;
+
+const MODE = {
+  consumer: "소비자용",
+  company: "업체용",
+};
+
+const EXPENSE_GROUPS = [
+  { id: "meal_travel", label: "식비 및 이동경비" },
+  { id: "materials_misc", label: "부자재 및 기타잡비" },
+];
+
+/* ---------------- 표시 도우미 ---------------- */
+
+/** '2026-12-01' → '12월 1일 (월)' */
+function dayLabel(dateKey) {
+  const key = String(dateKey || "").slice(0, 10);
+  if (!key) return "";
+  const label = calc.koDate(`${key}T00:00:00+09:00`);
+  return label === "-" ? key : label;
+}
+
+/** 정산 기간 표시 — '2026년 12월 1일 ~ 19일' / '2026년 12월 1일' */
+export function periodLabel(start, end) {
+  const parse = (key) => String(key || "").split("-").map(Number);
+  const [y1, m1, d1] = parse(start);
+  const [y2, m2, d2] = parse(end);
+  if (!y1 || !y2) return `${start || ""} ~ ${end || ""}`;
+  if (start === end) return `${y1}년 ${m1}월 ${d1}일`;
+  if (y1 === y2 && m1 === m2) return `${y1}년 ${m1}월 ${d1}일 ~ ${d2}일`;
+  if (y1 === y2) return `${y1}년 ${m1}월 ${d1}일 ~ ${m2}월 ${d2}일`;
+  return `${y1}년 ${m1}월 ${d1}일 ~ ${y2}년 ${m2}월 ${d2}일`;
+}
+
+/* ---------------- 정산서 자료 계산 ---------------- */
+
+/**
+ * 정산서에 들어갈 금액·내역을 계산합니다.
+ *  - 인건비: 사람별 (공수 × 일당) 합 + 반장 수당을 합산한 ‘목공 인건비’ 한 금액(내부 명목은 나누지 않음)
+ *  - 지출: 기간 안의 ‘승인된(approved)’ 지출만. 승인 대기(pending)·거절(rejected)은 넣지 않습니다.
+ *  - 금액은 모두 관리자 화면의 현장 상세(이 달 전체)와 같은 셈법입니다.
+ */
+export function buildStatementData({
+  ctx,
+  site = null,
+  siteName = "",
+  month = "",
+  start = "",
+  end = "",
+  records = [],
+  expenses = [],
+  now = new Date(),
+} = {}) {
+  const members = Array.isArray(ctx?.members) ? ctx.members : [];
+  const from = start || "";
+  const to = end || start || "";
+  const inPeriod = (dateKey) => Boolean(dateKey) && dateKey >= from && dateKey <= to;
+
+  const nameOf = (record) =>
+    members.find((m) => m.uid === record.uid)?.name || record.memberName || "(이름 없음)";
+
+  /* 이 기간의 기록 — 출근 기록이 있는 것만, 공수는 퇴근까지 마친 기록만 셉니다. */
+  const periodRecords = (Array.isArray(records) ? records : []).filter(
+    (record) => record && record.checkIn && inPeriod(record.date || calc.dayKey(record.checkIn))
+  );
+  const closed = periodRecords.filter((record) => record.checkOut);
+
+  const byWorker = new Map();
+  for (const record of closed) {
+    const key = record.uid || record.memberName || "?";
+    if (!byWorker.has(key)) byWorker.set(key, { uid: record.uid || "", gongsu: 0 });
+    byWorker.get(key).gongsu += Number(record.gongsu) || 0;
+  }
+  let basicPay = 0;
+  for (const worker of byWorker.values()) {
+    const member = members.find((m) => m.uid === worker.uid) || null;
+    basicPay += Math.round(worker.gongsu * (member?.dailyWage || DEFAULT_WAGE));
+  }
+  const leaderDays = closed.filter((record) => record.leaderWork).length;
+  const pay = calc.payWithAllowance(basicPay, leaderDays);
+  const laborPay = pay.totalPay;
+
+  const gongsu = closed.reduce((sum, record) => sum + (Number(record.gongsu) || 0), 0);
+  const personDays = closed.length;
+
+  /* 날짜별 출역 — 날짜 오름차순 */
+  const dates = [...new Set(closed.map((record) => record.date || calc.dayKey(record.checkIn)).filter(Boolean))].sort();
+  const daily = dates.map((dateKey) => {
+    const rows = closed.filter((record) => (record.date || calc.dayKey(record.checkIn)) === dateKey);
+    return {
+      date: dateKey,
+      label: dayLabel(dateKey),
+      count: rows.length,
+      gongsu: rows.reduce((sum, record) => sum + (Number(record.gongsu) || 0), 0),
+      names: [...new Set(rows.map(nameOf))],
+    };
+  });
+
+  /* 지출 — 승인된 것만, 기간 안에서 날짜 순. 지출한 사람 이름은 문서에 넣지 않습니다. */
+  const approved = (Array.isArray(expenses) ? expenses : []).filter(
+    (item) => item && item.status === "approved" && inPeriod(item.date)
+  );
+  const sortItems = (list) =>
+    [...list].sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+  const toPublicItem = (item) => ({
+    date: item.date,
+    label: dayLabel(item.date),
+    memo: String(item.memo || "").trim(),
+    amount: Math.max(0, Math.round(Number(item.amount) || 0)),
+  });
+  const sumOf = (list) => list.reduce((sum, item) => sum + item.amount, 0);
+
+  const mealItems = sortItems(approved.filter((item) => item.category !== "materials_misc")).map(toPublicItem);
+  const materialsItems = sortItems(approved.filter((item) => item.category === "materials_misc")).map(toPublicItem);
+  const mealTotal = sumOf(mealItems);
+  const materialsTotal = sumOf(materialsItems);
+
+  return {
+    siteName: site?.name || siteName || "현장 미지정",
+    address: String(site?.address || "").trim(),
+    month: month || calc.thisMonthKey(),
+    start: from,
+    end: to,
+    periodLabel: periodLabel(from, to),
+    writtenLabel: calc.koDateFull(now),
+    gongsu,
+    personDays,
+    workerCount: byWorker.size,
+    laborPay,
+    mealTotal,
+    materialsTotal,
+    grandTotal: laborPay + mealTotal + materialsTotal,
+    daily,
+    expenseGroups: [
+      { id: EXPENSE_GROUPS[0].id, label: EXPENSE_GROUPS[0].label, items: mealItems, total: mealTotal },
+      { id: EXPENSE_GROUPS[1].id, label: EXPENSE_GROUPS[1].label, items: materialsItems, total: materialsTotal },
+    ],
+  };
+}
+
+/* ---------------- 텍스트 (복사 · 공유용) ---------------- */
+
+/** 카톡·문자에 붙여넣기 좋은 정돈된 정산서 텍스트 */
+export function buildStatementText(data, { mode = "consumer", includeNames = false, memo = "" } = {}) {
+  const lines = [];
+  lines.push(`[현장 정산서] ${data.siteName}`);
+  if (data.address) lines.push(`· 주소: ${data.address}`);
+  lines.push(`· 정산 기간: ${data.periodLabel}`);
+  lines.push(`· 작성일: ${data.writtenLabel}`);
+  lines.push("");
+  lines.push("■ 청구 내역");
+  lines.push(
+    `· 목공 인건비 (총 ${calc.fmtGongsu(data.gongsu)}공수 · 연인원 ${data.personDays}명): ${calc.fmtWon(data.laborPay)}`
+  );
+  lines.push(`· 식비 및 이동경비: ${calc.fmtWon(data.mealTotal)}`);
+  lines.push(`· 부자재 및 기타잡비: ${calc.fmtWon(data.materialsTotal)}`);
+  lines.push(`· 총 합계: ${calc.fmtWon(data.grandTotal)}`);
+
+  if (mode === "company") {
+    lines.push("");
+    lines.push("■ 날짜별 출역 내역");
+    if (data.daily.length) {
+      for (const row of data.daily) {
+        const names = includeNames && row.names.length ? ` (${row.names.join(", ")})` : "";
+        lines.push(`· ${row.label}: ${row.count}명 · ${calc.fmtGongsu(row.gongsu)}공수${names}`);
+      }
+      lines.push(`· 합계: ${data.personDays}명 · ${calc.fmtGongsu(data.gongsu)}공수`);
+    } else {
+      lines.push("· 출역 기록이 없습니다.");
+    }
+
+    lines.push("");
+    lines.push("■ 지출 세부 내역 (승인분)");
+    for (const group of data.expenseGroups) {
+      lines.push(`[${group.label}]`);
+      if (group.items.length) {
+        for (const item of group.items) {
+          lines.push(`· ${item.label} ${item.memo || "(내용 없음)"}: ${calc.fmtWon(item.amount)}`);
+        }
+        lines.push(`· 소계: ${calc.fmtWon(group.total)}`);
+      } else {
+        lines.push("· 승인된 내역이 없습니다.");
+      }
+    }
+  }
+
+  const note = String(memo || "").trim();
+  if (note) {
+    lines.push("");
+    lines.push("■ 비고");
+    lines.push(note);
+  }
+
+  lines.push("");
+  lines.push("— 밀리미터 출석부");
+  return lines.join("\n");
+}
+
+/* ---------------- 정산서 문서 (화면 미리보기 · 인쇄 공용) ---------------- */
+
+/** 정산서 문서 한 장을 DOM 으로 만듭니다. (미리보기와 인쇄용 복사본에 같은 모양으로 씁니다) */
+export function statementSheetElement(data, { mode = "consumer", includeNames = false, memo = "" } = {}) {
+  const head = el(
+    "header",
+    { class: "statement-sheet__head" },
+    el("img", {
+      class: "statement-sheet__logo",
+      src: "./icons/logo-mark.png",
+      alt: "밀리미터 로고",
+      width: "42",
+      height: "42",
+      decoding: "async",
+    }),
+    el(
+      "div",
+      { class: "statement-sheet__heading" },
+      el("p", { class: "statement-sheet__brand" }, "밀리미터"),
+      el("h1", { class: "statement-sheet__title" }, "현장 정산서")
+    )
+  );
+
+  const metaRow = (label, value) =>
+    el("div", { class: "statement-meta__row" }, el("dt", {}, label), el("dd", {}, value || "-"));
+  const meta = el(
+    "dl",
+    { class: "statement-meta" },
+    metaRow("현장명", data.siteName),
+    metaRow("주소", data.address || "주소 미등록"),
+    metaRow("정산 기간", data.periodLabel),
+    metaRow("작성일", data.writtenLabel)
+  );
+
+  const summary = el(
+    "table",
+    { class: "statement-table statement-table--summary" },
+    el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "청구 내역"), el("th", { scope: "col" }, "금액"))),
+    el(
+      "tbody",
+      {},
+      el(
+        "tr",
+        {},
+        el(
+          "th",
+          { scope: "row" },
+          "목공 인건비",
+          el("span", { class: "statement-sub" }, `총 ${calc.fmtGongsu(data.gongsu)}공수 · 연인원 ${data.personDays}명`)
+        ),
+        el("td", {}, calc.fmtWon(data.laborPay))
+      ),
+      el("tr", {}, el("th", { scope: "row" }, "식비 및 이동경비"), el("td", {}, calc.fmtWon(data.mealTotal))),
+      el("tr", {}, el("th", { scope: "row" }, "부자재 및 기타잡비"), el("td", {}, calc.fmtWon(data.materialsTotal)))
+    ),
+    el("tfoot", {}, el("tr", {}, el("th", { scope: "row" }, "총 합계"), el("td", {}, calc.fmtWon(data.grandTotal))))
+  );
+
+  const children = [head, meta, summary];
+
+  /* 업체용 — 날짜별 출역 인원·공수 + 지출 세부 내역(승인분) */
+  if (mode === "company") {
+    const dailyRows = data.daily.length
+      ? data.daily.flatMap((row) => {
+          const main = el(
+            "tr",
+            { class: "statement-daily__row" },
+            el("td", { class: "statement-table__date" }, row.label),
+            el("td", { class: "statement-table__num" }, `${row.count}명`),
+            el("td", { class: "statement-table__num statement-table__strong" }, `${calc.fmtGongsu(row.gongsu)}공수`)
+          );
+          if (!includeNames || !row.names.length) return [main];
+          return [
+            main,
+            el(
+              "tr",
+              { class: "statement-daily__names" },
+              el("td", { colspan: "3" }, `출역: ${row.names.join(", ")}`)
+            ),
+          ];
+        })
+      : [el("tr", {}, el("td", { class: "statement-table__empty", colspan: "3" }, "이 기간에 출역 기록이 없습니다."))];
+
+    const dailyTable = el(
+      "table",
+      { class: "statement-table statement-table--daily" },
+      el(
+        "thead",
+        {},
+        el(
+          "tr",
+          {},
+          el("th", { scope: "col" }, "날짜"),
+          el("th", { scope: "col", class: "statement-table__num" }, "인원"),
+          el("th", { scope: "col", class: "statement-table__num" }, "공수")
+        )
+      ),
+      el("tbody", {}, ...dailyRows),
+      el(
+        "tfoot",
+        {},
+        el(
+          "tr",
+          {},
+          el("td", {}, "합계"),
+          el("td", { class: "statement-table__num" }, `${data.personDays}명`),
+          el("td", { class: "statement-table__num" }, `${calc.fmtGongsu(data.gongsu)}공수`)
+        )
+      )
+    );
+
+    children.push(
+      el(
+        "section",
+        { class: "statement-section statement-daily" },
+        el("h2", { class: "statement-section__title" }, "날짜별 출역 내역"),
+        dailyTable
+      )
+    );
+
+    const expenseGroups = data.expenseGroups.map((group) => {
+      const rows = group.items.length
+        ? group.items.map((item) =>
+            el(
+              "tr",
+              {},
+              el("td", { class: "statement-table__date" }, item.label),
+              el("td", { class: "statement-table__memo" }, item.memo || "(내용 없음)"),
+              el("td", { class: "statement-table__num statement-table__strong" }, calc.fmtWon(item.amount))
+            )
+          )
+        : [el("tr", {}, el("td", { class: "statement-table__empty", colspan: "3" }, "승인된 내역이 없습니다."))];
+
+      return el(
+        "div",
+        { class: "statement-expgroup" },
+        el(
+          "div",
+          { class: "statement-expgroup__head" },
+          el("strong", {}, group.label),
+          el("span", {}, calc.fmtWon(group.total))
+        ),
+        el(
+          "table",
+          { class: "statement-table statement-table--expense" },
+          el(
+            "thead",
+            {},
+            el(
+              "tr",
+              {},
+              el("th", { scope: "col" }, "날짜"),
+              el("th", { scope: "col" }, "내용"),
+              el("th", { scope: "col", class: "statement-table__num" }, "금액")
+            )
+          ),
+          el("tbody", {}, ...rows)
+        )
+      );
+    });
+
+    children.push(
+      el(
+        "section",
+        { class: "statement-section statement-expenses" },
+        el(
+          "h2",
+          { class: "statement-section__title" },
+          "지출 세부 내역",
+          el("span", { class: "statement-section__note" }, "승인분만 표시")
+        ),
+        ...expenseGroups
+      )
+    );
+  }
+
+  const note = String(memo || "").trim();
+  if (note) {
+    children.push(
+      el(
+        "section",
+        { class: "statement-section statement-memo" },
+        el("h2", { class: "statement-section__title" }, "비고"),
+        el("p", { class: "statement-memo__text" }, note)
+      )
+    );
+  }
+
+  return el("article", { class: "statement-sheet" }, ...children);
+}
+
+/* ---------------- 클립보드 · 공유 · 인쇄 ---------------- */
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (error) {
+    /* 아래 예전 방식으로 다시 시도합니다. */
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "readonly");
+    area.setAttribute("aria-hidden", "true");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch (error) {
+    return false;
+  }
+}
+
+/* ---------------- 정산서 모달 ---------------- */
+
+/**
+ * 업체·소비자용 정산서 모달을 엽니다. (관리자 전용 — 정산 화면에서만 열립니다)
+ * @param {object} opts { ctx, site, siteName, month, start, end, records(그 현장 이 달 기록), expenses(그 현장 이 달 지출) }
+ */
+export function openStatementModal({
+  ctx,
+  site = null,
+  siteName = "",
+  month = "",
+  start = "",
+  end = "",
+  records = [],
+  expenses = [],
+  now = new Date(),
+} = {}) {
+  /* 정산 화면은 관리자 전용 — 일반 팀원에게는 정산서 모달을 열지 않습니다. */
+  const isAdmin = ctx?.profile?.role === "admin" || ctx?.isAdmin === true;
+  if (!isAdmin) return null;
+
+  const bounds = (() => {
+    const key = month || calc.thisMonthKey();
+    const [y, m] = key.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return { first: `${key}-01`, last: `${key}-${String(last).padStart(2, "0")}` };
+  })();
+  const from = start || bounds.first;
+  const to = end || bounds.last;
+
+  const data = buildStatementData({ ctx, site, siteName, month, start: from, end: to, records, expenses, now });
+  const state = { mode: "consumer", includeNames: false, memo: "" };
+
+  /* 인쇄용 문서 자리 — 화면에서는 숨겨 두고, @media print 에서 이 문서만 보입니다. */
+  const printRoot = el("div", { id: "statement-print-root", "aria-hidden": "true" });
+  document.body.append(printRoot);
+
+  const sheetHost = el("div", { class: "statement-paper" });
+  const modeDesc = el("p", { class: "statement-mode-desc" });
+  const modeBar = el("div", {
+    class: "segmented statement-modebar",
+    role: "tablist",
+    "aria-label": "정산서 양식 모드",
+  });
+
+  function modeButton(id) {
+    const active = state.mode === id;
+    return el(
+      "button",
+      {
+        class: `segmented__item ${active ? "is-active" : ""}`.trim(),
+        type: "button",
+        role: "tab",
+        "aria-selected": active ? "true" : "false",
+        dataset: { mode: id },
+        onclick: () => {
+          if (state.mode === id) return;
+          state.mode = id;
+          drawModeBar();
+          drawOptionRow();
+          redrawSheet();
+        },
+      },
+      MODE[id]
+    );
+  }
+
+  function drawModeBar() {
+    modeBar.replaceChildren(modeButton("consumer"), modeButton("company"));
+    modeDesc.textContent =
+      state.mode === "company"
+        ? "세부 내역 포함 — 날짜별 출역·지출 내역 · 계좌번호·일당은 빠집니다."
+        : "간편 요약 — 합계 위주 · 계좌번호·일당은 빠집니다.";
+  }
+
+  const nameCheck = el("input", {
+    type: "checkbox",
+    class: "statement-check__box",
+    name: "statementIncludeNames",
+  });
+  nameCheck.addEventListener("change", () => {
+    state.includeNames = nameCheck.checked;
+    redrawSheet();
+  });
+  const nameOption = el(
+    "label",
+    { class: "statement-check" },
+    nameCheck,
+    el(
+      "span",
+      { class: "statement-check__text" },
+      "출역자 이름 포함",
+      el("span", { class: "statement-check__hint" }, "끄면 인원·공수만 표시됩니다. (기본 숨김)")
+    )
+  );
+  const optionRow = el("div", { class: "statement-options" });
+  function drawOptionRow() {
+    optionRow.replaceChildren(...(state.mode === "company" ? [nameOption] : []));
+    optionRow.hidden = state.mode !== "company";
+  }
+
+  const memoInput = el("textarea", {
+    class: "field__input field__input--area statement-memo-input",
+    name: "statementMemo",
+    rows: "2",
+    maxlength: "200",
+    placeholder: "예: 입금 계좌 안내, 현장 특이사항 (비워 두면 정산서에 표시되지 않습니다)",
+    "aria-label": "비고 (선택)",
+  });
+  memoInput.addEventListener("input", () => {
+    state.memo = memoInput.value;
+    redrawSheet();
+  });
+  const memoField = el(
+    "label",
+    { class: "field statement-memo-field" },
+    el("span", { class: "field__label" }, "비고 (선택)"),
+    memoInput
+  );
+
+  const body = el(
+    "div",
+    { class: "statement-modal" },
+    modeBar,
+    modeDesc,
+    optionRow,
+    memoField,
+    sheetHost
+  );
+
+  function redrawSheet() {
+    const sheet = statementSheetElement(data, state);
+    sheetHost.replaceChildren(sheet);
+    printRoot.replaceChildren(sheet.cloneNode(true));
+  }
+
+  drawModeBar();
+  drawOptionRow();
+  redrawSheet();
+
+  async function copyStatement() {
+    const text = buildStatementText(data, state);
+    if (await copyText(text)) {
+      toast("정산서 텍스트를 복사했습니다. 카톡·문자에 붙여넣어 보내세요.");
+      return true;
+    }
+    toast("정산서 텍스트를 복사하지 못했습니다. 화면에서 길게 눌러 복사해 주세요.", "error");
+    return false;
+  }
+
+  async function shareStatement() {
+    const text = buildStatementText(data, state);
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({ title: `현장 정산서 · ${data.siteName}`, text });
+        return true;
+      } catch (error) {
+        if (error?.name === "AbortError") return true; /* 사용자가 공유를 취소했습니다. */
+        /* 공유가 막힌 환경이면 복사로 대체합니다. */
+      }
+    }
+    if (await copyText(text)) {
+      toast("공유를 지원하지 않아 정산서 텍스트를 복사했습니다. 붙여넣어 보내세요.");
+    } else {
+      toast("공유와 복사를 할 수 없습니다. 화면에서 길게 눌러 복사해 주세요.", "error");
+    }
+  }
+
+  function printStatement() {
+    /* 인쇄 직전에 최신 모드·비고가 인쇄용 문서에 반영되게 한 번 더 그립니다. */
+    redrawSheet();
+    try {
+      window.print();
+    } catch (error) {
+      toast("인쇄 창을 열지 못했습니다.", "error");
+    }
+  }
+
+  const api = ui.openModal({
+    title: "현장 정산서",
+    subtitle: `${data.siteName} · ${data.periodLabel}`,
+    size: "wide",
+    body,
+    actions: [
+      { label: "복사하기", kind: "ghost", onClick: async () => { await copyStatement(); return false; } },
+      { label: "공유하기", kind: "ghost", onClick: async () => { await shareStatement(); return false; } },
+      { label: "PDF / 인쇄", kind: "primary", onClick: () => { printStatement(); return false; } },
+    ],
+  });
+
+  api.root.classList.add("modal--statement");
+  api.root.querySelector(".modal__foot")?.classList.add("statement-foot");
+
+  /* 모달이 닫히면 인쇄용 문서 자리도 함께 정리합니다. */
+  const cleanup = () => {
+    printRoot.remove();
+    observer.disconnect();
+  };
+  const observer = new MutationObserver(() => {
+    if (!document.body.contains(api.root)) cleanup();
+  });
+  observer.observe(document.body, { childList: true });
+  const originalClose = api.close;
+  api.close = () => {
+    cleanup();
+    originalClose();
+  };
+
+  return api;
+}

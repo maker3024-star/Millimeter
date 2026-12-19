@@ -26,6 +26,7 @@ import {
   deleteExpenseWithConfirm,
   reviewExpenseWithConfirm,
 } from "./site-expenses.js";
+import { openStatementModal } from "./statement.js";
 
 const { el, esc, icons, toast } = ui;
 const DEFAULT_WAGE = 300000;
@@ -1045,6 +1046,26 @@ export async function renderSettle(root, ctx) {
       "CSV"
     );
 
+    /* 업체·소비자 전달용 정산서 양식 — 관리자만(정산 화면은 관리자 전용) 보입니다.
+       지금 고른 기간(rangeStart~rangeEnd)의 이 현장 기록·지출로 정산서를 만듭니다. */
+    const statementBlock = seesWage()
+      ? el(
+          "div",
+          { class: "site-statement" },
+          el(
+            "button",
+            {
+              class: "btn btn--primary site-statement__btn",
+              type: "button",
+              onclick: () => openStatementForSite(openSiteKey, name),
+            },
+            el("span", { class: "btn__icon", "aria-hidden": "true", html: icons.doc }),
+            "정산서 양식"
+          ),
+          el("p", { class: "site-statement__hint" }, "업체·소비자에게 전달할 정산서 · 계좌번호·개인 일당은 빠집니다")
+        )
+      : null;
+
     const head = el(
       "section",
       { class: "card site-detail__head" },
@@ -1080,6 +1101,7 @@ export async function renderSettle(root, ctx) {
         }),
         expenseError ? el("p", { class: "settle-pay__note" }, "지출 내역을 불러오지 못해 지출을 뺀 합산입니다.") : null
       ),
+      statementBlock,
       el(
         "div",
         { class: "site-cal-block" },
@@ -1238,6 +1260,29 @@ export async function renderSettle(root, ctx) {
     );
 
     syncSiteDetail();
+  }
+
+  /** 업체·소비자 전달용 정산서 모달 — 지금 고른 기간과 이 현장의 기록·지출을 넘깁니다. */
+  function openStatementForSite(siteKey, siteName) {
+    /* 지출 내역을 불러오지 못한 상태라면 금액이 틀어질 수 있어 정산서를 만들지 않습니다. */
+    if (expenseError) {
+      toast("지출 내역을 불러오지 못해 정산서를 만들 수 없습니다. 지출 내역 카드에서 ‘다시 시도’를 눌러 주세요.", "error");
+      return;
+    }
+    const site = findSite(ctx.sites, siteKey) || null;
+    const bounds = monthBounds(month);
+    const start = rangeStart || bounds.first;
+    const end = rangeEnd || bounds.last;
+    openStatementModal({
+      ctx,
+      site,
+      siteName,
+      month,
+      start,
+      end,
+      records: siteRecords(siteKey),
+      expenses: expensesForSite(siteKey),
+    });
   }
 
   /* ---------------- 지출 내역 카드 (현장 상세, 관리자 화면) ----------------
