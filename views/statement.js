@@ -6,6 +6,12 @@
    - 외부로 나가는 문서라 내부 정산 정보는 넣지 않습니다:
        · 팀원 계좌번호 · 개인별 일당 단가 · ‘반장 수당’ 같은 내부 정산 명목
        · 승인 대기·거절된 지출 (승인된 지출만 포함)
+   - 입금 계좌(하단 ‘입금 안내’ 한 줄):
+       · 정산서를 열면 그 현장 팀장(leaderUid)의 계좌를 불러와 ‘은행명 계좌번호 (예금주)’로 자동 채웁니다.
+       · 그 현장 팀장이 아니어도 ‘내 계좌’(현재 로그인한 관리자 계좌) 버튼으로 바꿔 넣을 수 있습니다.
+       · 직접 수정하거나 ‘정산서에 입금 계좌 포함’ 체크를 끄면 정산서에서 빠집니다.
+       · 오직 이 ‘입금 계좌’ 칸의 값 한 줄만 문서(미리보기 · 복사/공유 텍스트 · 인쇄/PDF)에 표시됩니다.
+         다른 팀원들의 계좌번호는 절대 넣지 않습니다.
    - 양식 모드 두 가지:
        · 소비자용 — 간편 요약: 목공 인건비 · 식비 및 이동경비 · 부자재 및 기타잡비 · 총 합계
        · 업체용   — 위 요약 + 날짜별 출역 인원·공수 + 지출 세부 내역(날짜·내용·금액, 승인분)
@@ -54,6 +60,31 @@ export function periodLabel(start, end) {
   if (y1 === y2 && m1 === m2) return `${y1}년 ${m1}월 ${d1}일 ~ ${d2}일`;
   if (y1 === y2) return `${y1}년 ${m1}월 ${d1}일 ~ ${m2}월 ${d2}일`;
   return `${y1}년 ${m1}월 ${d1}일 ~ ${y2}년 ${m2}월 ${d2}일`;
+}
+
+/* ---------------- 입금 계좌 문구 ---------------- */
+
+/** 사용자 계좌 정보를 '은행명 계좌번호 (예금주)' 문구로 — 계좌번호가 없으면 빈 문자열 */
+export function accountTextOf(user) {
+  const number = String(user?.accountNumber || "").trim();
+  if (!number) return "";
+  const bank = String(user?.bankName || "").trim();
+  const holder = String(user?.accountHolder || "").trim();
+  const base = bank ? `${bank} ${number}` : number;
+  return holder ? `${base} (${holder})` : base;
+}
+
+/** 현장 팀장(leaderUid)의 계좌 문구 — 팀장 계좌가 등록되어 있지 않으면 빈 문자열 */
+export function leaderAccountText(ctx, site) {
+  if (!site) return "";
+  const members = Array.isArray(ctx?.members) ? ctx.members : [];
+  const uid = String(site.leaderUid || "").trim();
+  let leader = uid ? members.find((member) => member && member.uid === uid) : null;
+  /* 예전 현장 문서에는 leaderUid 없이 leaderName 만 있는 경우가 있어 이름으로 한 번 더 찾습니다. */
+  if (!leader && !uid && site.leaderName) {
+    leader = members.find((member) => member && member.name === site.leaderName) || null;
+  }
+  return accountTextOf(leader);
 }
 
 /* ---------------- 정산서 자료 계산 ---------------- */
@@ -165,7 +196,7 @@ export function buildStatementData({
 /* ---------------- 텍스트 (복사 · 공유용) ---------------- */
 
 /** 카톡·문자에 붙여넣기 좋은 정돈된 정산서 텍스트 */
-export function buildStatementText(data, { mode = "consumer", includeNames = false, memo = "" } = {}) {
+export function buildStatementText(data, { mode = "consumer", includeNames = false, memo = "", account = "" } = {}) {
   const lines = [];
   lines.push(`[현장 정산서] ${data.siteName}`);
   if (data.address) lines.push(`· 주소: ${data.address}`);
@@ -215,6 +246,14 @@ export function buildStatementText(data, { mode = "consumer", includeNames = fal
     lines.push(note);
   }
 
+  /* 입금 안내 — ‘입금 계좌’ 칸에서 고르거나 입력한 계좌 한 줄만 넣습니다. */
+  const accountLine = String(account || "").trim();
+  if (accountLine) {
+    lines.push("");
+    lines.push("■ 입금 안내");
+    lines.push(`· 입금 계좌: ${accountLine}`);
+  }
+
   lines.push("");
   lines.push("— 밀리미터 출석부");
   return lines.join("\n");
@@ -223,7 +262,7 @@ export function buildStatementText(data, { mode = "consumer", includeNames = fal
 /* ---------------- 정산서 문서 (화면 미리보기 · 인쇄 공용) ---------------- */
 
 /** 정산서 문서 한 장을 DOM 으로 만듭니다. (미리보기와 인쇄용 복사본에 같은 모양으로 씁니다) */
-export function statementSheetElement(data, { mode = "consumer", includeNames = false, memo = "" } = {}) {
+export function statementSheetElement(data, { mode = "consumer", includeNames = false, memo = "", account = "" } = {}) {
   const head = el(
     "header",
     { class: "statement-sheet__head" },
@@ -408,6 +447,19 @@ export function statementSheetElement(data, { mode = "consumer", includeNames = 
     );
   }
 
+  /* 입금 안내 — ‘입금 계좌’ 칸에서 고르거나 입력한 계좌 한 줄만 넣습니다. */
+  const accountLine = String(account || "").trim();
+  if (accountLine) {
+    children.push(
+      el(
+        "section",
+        { class: "statement-section statement-account" },
+        el("h2", { class: "statement-section__title" }, "입금 안내"),
+        el("p", { class: "statement-account__text" }, accountLine)
+      )
+    );
+  }
+
   return el("article", { class: "statement-sheet" }, ...children);
 }
 
@@ -470,7 +522,22 @@ export function openStatementModal({
   const to = end || bounds.last;
 
   const data = buildStatementData({ ctx, site, siteName, month, start: from, end: to, records, expenses, now });
-  const state = { mode: "consumer", includeNames: false, memo: "" };
+
+  /* 입금 계좌 — 그 현장 팀장의 계좌(자동 연동)와 현재 로그인한 관리자(나)의 계좌.
+     팀장 계좌가 있으면 기본으로 팀장 계좌를 채우고, 없으면 빈칸으로 두고 ‘내 계좌’ 버튼으로 고를 수 있습니다. */
+  const leaderAccount = leaderAccountText(ctx, site);
+  const myAccount = accountTextOf(ctx.profile);
+  const sameAccount = Boolean(leaderAccount && myAccount && leaderAccount === myAccount);
+  const state = {
+    mode: "consumer",
+    includeNames: false,
+    memo: "",
+    source: leaderAccount ? "leader" : "",
+    account: leaderAccount || "",
+    includeAccount: Boolean(leaderAccount),
+  };
+  /** 정산서에 실제로 넣을 입금 계좌 한 줄 — 체크가 꺼져 있거나 비어 있으면 빈 문자열 */
+  const effectiveAccount = () => (state.includeAccount ? String(state.account || "").trim() : "");
 
   /* 인쇄용 문서 자리 — 화면에서는 숨겨 두고, @media print 에서 이 문서만 보입니다. */
   const printRoot = el("div", { id: "statement-print-root", "aria-hidden": "true" });
@@ -510,8 +577,8 @@ export function openStatementModal({
     modeBar.replaceChildren(modeButton("consumer"), modeButton("company"));
     modeDesc.textContent =
       state.mode === "company"
-        ? "세부 내역 포함 — 날짜별 출역·지출 내역 · 계좌번호·일당은 빠집니다."
-        : "간편 요약 — 합계 위주 · 계좌번호·일당은 빠집니다.";
+        ? "세부 내역 포함 — 날짜별 출역·지출 내역 · 입금 계좌 외 계좌번호·일당은 빠집니다."
+        : "간편 요약 — 합계 위주 · 입금 계좌 외 계좌번호·일당은 빠집니다.";
   }
 
   const nameCheck = el("input", {
@@ -540,12 +607,126 @@ export function openStatementModal({
     optionRow.hidden = state.mode !== "company";
   }
 
+  /* ---------- 입금 계좌 (팀장 계좌 자동 연동 · 내 계좌 선택 · 직접 입력) ---------- */
+  const accountInputId = `statement-account-input-${Date.now()}`;
+  const accountInput = el("input", {
+    id: accountInputId,
+    class: "field__input statement-account-input",
+    type: "text",
+    name: "statementAccount",
+    maxlength: "80",
+    autocomplete: "off",
+    placeholder: "예: 국민은행 123-456-7890 (이성연)",
+    "aria-label": "입금 계좌",
+  });
+  accountInput.value = state.account;
+
+  const accountHint = el(
+    "p",
+    { class: "statement-account-hint" },
+    leaderAccount ? "팀장 계좌 자동 연동 · 수정하거나 체크를 풀어 뺄 수 있습니다" : "팀장 계좌 미등록 · 직접 입력 가능"
+  );
+
+  const accountCheck = el("input", {
+    type: "checkbox",
+    class: "statement-check__box",
+    name: "statementAccountInclude",
+  });
+  accountCheck.checked = state.includeAccount;
+  const accountCheckLabel = el(
+    "label",
+    { class: "statement-check statement-check--account" },
+    accountCheck,
+    el(
+      "span",
+      { class: "statement-check__text" },
+      "정산서에 입금 계좌 포함",
+      el("span", { class: "statement-check__hint" }, "끄면 정산서에 계좌가 표시되지 않습니다.")
+    )
+  );
+
+  /* 팀장 계좌 ↔ 내 계좌를 탭 한 번으로 바꿉니다. 둘 다 같은 계좌(팀장 = 나)면 버튼 하나로 보입니다. */
+  const sourceRow = el("div", {
+    class: "statement-account-sources",
+    role: "group",
+    "aria-label": "입금 계좌 선택",
+  });
+  const sourceButtons = [];
+  function addSourceButton(source, label, value) {
+    const btn = el(
+      "button",
+      {
+        class: "statement-source",
+        type: "button",
+        dataset: { source },
+        "aria-pressed": "false",
+        onclick: () => {
+          state.source = source;
+          state.account = value;
+          state.includeAccount = true;
+          accountInput.value = value;
+          accountCheck.checked = true;
+          drawSources();
+          redrawSheet();
+        },
+      },
+      label
+    );
+    sourceButtons.push({ source, btn });
+    sourceRow.append(btn);
+  }
+  if (leaderAccount && myAccount && sameAccount) {
+    addSourceButton("leader", "팀장 계좌 = 내 계좌", leaderAccount);
+  } else {
+    if (leaderAccount) addSourceButton("leader", "팀장 계좌", leaderAccount);
+    if (myAccount) addSourceButton("mine", "내 계좌", myAccount);
+  }
+  function drawSources() {
+    for (const { source, btn } of sourceButtons) {
+      const active = state.source === source;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    sourceRow.hidden = !sourceButtons.length;
+  }
+
+  accountInput.addEventListener("input", () => {
+    state.account = accountInput.value;
+    /* 직접 고쳐 쓰면 선택 버튼은 풀립니다. */
+    state.source = "";
+    /* 계좌를 새로 입력하면 포함 체크를 자동으로 켭니다(체크를 끄면 빠짐). */
+    if (accountInput.value.trim() && !accountCheck.checked) {
+      accountCheck.checked = true;
+      state.includeAccount = true;
+    }
+    drawSources();
+    redrawSheet();
+  });
+  accountCheck.addEventListener("change", () => {
+    state.includeAccount = accountCheck.checked;
+    redrawSheet();
+  });
+
+  const accountField = el(
+    "div",
+    { class: "statement-account-field" },
+    el(
+      "div",
+      { class: "statement-account-head" },
+      el("label", { class: "field__label statement-account-label", for: accountInputId }, "입금 계좌"),
+      sourceRow
+    ),
+    accountInput,
+    accountHint,
+    accountCheckLabel
+  );
+
   const memoInput = el("textarea", {
     class: "field__input field__input--area statement-memo-input",
     name: "statementMemo",
     rows: "2",
     maxlength: "200",
-    placeholder: "예: 입금 계좌 안내, 현장 특이사항 (비워 두면 정산서에 표시되지 않습니다)",
+    placeholder: "예: 현장 특이사항, 추가 안내 (비워 두면 정산서에 표시되지 않습니다)",
     "aria-label": "비고 (선택)",
   });
   memoInput.addEventListener("input", () => {
@@ -565,22 +746,24 @@ export function openStatementModal({
     modeBar,
     modeDesc,
     optionRow,
+    accountField,
     memoField,
     sheetHost
   );
 
   function redrawSheet() {
-    const sheet = statementSheetElement(data, state);
+    const sheet = statementSheetElement(data, { ...state, account: effectiveAccount() });
     sheetHost.replaceChildren(sheet);
     printRoot.replaceChildren(sheet.cloneNode(true));
   }
 
   drawModeBar();
   drawOptionRow();
+  drawSources();
   redrawSheet();
 
   async function copyStatement() {
-    const text = buildStatementText(data, state);
+    const text = buildStatementText(data, { ...state, account: effectiveAccount() });
     if (await copyText(text)) {
       toast("정산서 텍스트를 복사했습니다. 카톡·문자에 붙여넣어 보내세요.");
       return true;
@@ -590,7 +773,7 @@ export function openStatementModal({
   }
 
   async function shareStatement() {
-    const text = buildStatementText(data, state);
+    const text = buildStatementText(data, { ...state, account: effectiveAccount() });
     if (typeof navigator.share === "function") {
       try {
         await navigator.share({ title: `현장 정산서 · ${data.siteName}`, text });

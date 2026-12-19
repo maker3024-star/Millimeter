@@ -4330,6 +4330,75 @@ img.brand-mark--lg {
   color: var(--muted);
 }
 
+/* 입금 계좌 (팀장 계좌 자동 연동 · 내 계좌 선택 · 직접 입력) */
+.statement-account-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.statement-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.statement-account-label {
+  margin: 0;
+}
+
+.statement-account-sources {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.statement-account-sources[hidden] {
+  display: none;
+}
+
+.statement-source {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.statement-source.is-active {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green-700);
+}
+
+.statement-account-input {
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.statement-account-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  word-break: keep-all;
+}
+
+.statement-check--account {
+  padding: 6px 10px;
+}
+
 .statement-memo-field {
   gap: 4px;
 }
@@ -4624,6 +4693,22 @@ img.brand-mark--lg {
   word-break: break-word;
 }
 
+/* 입금 안내 (정산서 하단 한 줄) */
+.statement-account__text {
+  margin: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--green-soft);
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* 모달 하단 버튼 3개(복사 · 공유 · PDF/인쇄)가 360px 에서도 한 줄에 들어가게 */
 .statement-foot {
   gap: 6px;
@@ -4777,6 +4862,12 @@ img.brand-mark--lg {
   #statement-print-root .statement-memo__text {
     background: #f4f7f6 !important;
     font-size: 9.5pt;
+  }
+
+  #statement-print-root .statement-account__text {
+    background: #e4efeb !important;
+    font-size: 10pt;
+    font-weight: 700;
   }
 
 }

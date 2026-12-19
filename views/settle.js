@@ -1062,7 +1062,7 @@ export async function renderSettle(root, ctx) {
             el("span", { class: "btn__icon", "aria-hidden": "true", html: icons.doc }),
             "정산서 양식"
           ),
-          el("p", { class: "site-statement__hint" }, "업체·소비자에게 전달할 정산서 · 계좌번호·개인 일당은 빠집니다")
+          el("p", { class: "site-statement__hint" }, "업체·소비자에게 전달할 정산서 · 입금 계좌 외 계좌번호·개인 일당은 빠집니다")
         )
       : null;
 
