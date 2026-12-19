@@ -5125,3 +5125,47 @@ img.brand-mark--lg {
   }
 
 }
+
+/* ---------------- 6시 이후 거리 무관 퇴근 (거리 외 퇴근, v36) ---------------- */
+
+/* 퇴근 버튼 아래 안내 — 18:00 전에는 반경 안내, 18:00 이후에는 거리 무관 안내 */
+.checkout-offsite {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #f6f8f9;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.checkout-offsite--open {
+  background: var(--green-soft);
+  color: var(--green-500);
+}
+
+/* 거리 외 퇴근 허용 안내 (모달 본문) */
+.inline-info {
+  font-size: 12.5px;
+  color: var(--green-500);
+  background: var(--green-soft);
+  padding: 11px 13px;
+  border-radius: 12px;
+  line-height: 1.45;
+}
+
+/* 기록 목록의 ‘거리 외(6시 이후)’ 작은 표시 */
+.offsite-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: middle;
+}

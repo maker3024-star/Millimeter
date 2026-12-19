@@ -852,8 +852,9 @@ export async function renderSettle(root, ctx) {
   /** 기록 목록에는 그날 들어간 사람 이름만 보여 줍니다(시각·공수·메모는 이 목록에서 뺐습니다). */
   function dayName(record) {
     const name = memberNameOf(record);
+    const offSite = record.offSite && record.checkOut ? offSiteTag(record) : null;
     if (!canEdit(record)) {
-      return el("span", { class: "dayname dayname--static", title: "이 현장의 팀장만 기록을 수정할 수 있습니다." }, name);
+      return el("span", { class: "dayname dayname--static", title: "이 현장의 팀장만 기록을 수정할 수 있습니다." }, name, offSite);
     }
     return el(
       "button",
@@ -863,7 +864,8 @@ export async function renderSettle(root, ctx) {
         "aria-label": `${name} ${dayLabel(record.date)} 기록 수정`,
         onclick: () => openEditRecord(record),
       },
-      name
+      name,
+      offSite
     );
   }
 
@@ -1834,7 +1836,12 @@ export async function renderSettle(root, ctx) {
         "div",
         { class: "record-row__main" },
         el("span", { class: "record-row__site" }, record.siteName || "현장 미지정"),
-        el("span", { class: "record-row__time" }, `${calc.timeHM(record.checkIn)} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`)
+        el(
+          "span",
+          { class: "record-row__time" },
+          `${calc.timeHM(record.checkIn)} – ${record.checkOut ? calc.timeHM(record.checkOut) : "근무 중"}`,
+          record.offSite && record.checkOut ? offSiteTag(record) : null
+        )
       ),
       el("span", { class: "badge" }, `${calc.fmtGongsu(record.gongsu)}공수`)
     ];
@@ -1852,6 +1859,15 @@ export async function renderSettle(root, ctx) {
       seesWage()
         ? el("span", { class: "record-row__lock", title: "기록 관리", onclick: () => openRecordMenu(record) }, "⋯")
         : null
+    );
+  }
+
+  /** 거리 외(6시 이후) 퇴근 기록에 붙이는 작은 표시 */
+  function offSiteTag(record) {
+    return el(
+      "span",
+      { class: "offsite-tag", title: "6시 이후 현장 반경 밖에서 누른 퇴근 — 기록 시각 그대로, 공수·정산은 보통 퇴근과 동일" },
+      calc.offSiteCheckoutLabel(record.checkOut)
     );
   }
 

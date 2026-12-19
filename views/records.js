@@ -393,7 +393,7 @@ export async function renderRecords(root, ctx) {
         "dl",
         { class: "kv" },
         kvLine("출근", record.checkIn ? `${calc.timeHM(record.checkIn)}${distanceSuffix(record.checkInCoords)}` : "기록 없음"),
-        kvLine("퇴근", record.checkOut ? `${calc.timeHM(record.checkOut)}${distanceSuffix(record.checkOutCoords)}` : "기록 전"),
+        kvLine("퇴근", record.checkOut ? `${calc.timeHM(record.checkOut)}${distanceSuffix(record.checkOutCoords)}${offSiteSuffix(record)}` : "기록 전"),
         working
           ? kvLine("근무", `${calc.fmtElapsed(record.checkIn)} (진행 중)`)
           : kvLine("근무", split ? fmtMinutes(split.totalMinutes) : "-"),
@@ -441,7 +441,8 @@ export async function renderRecords(root, ctx) {
           { class: "kv" },
           kvLine("팀원", name),
           kvLine("출근", record.checkIn ? `${calc.timeHM(record.checkIn)}${distanceSuffix(record.checkInCoords)}` : "기록 없음"),
-          kvLine("퇴근", record.checkOut ? `${calc.timeHM(record.checkOut)}${distanceSuffix(record.checkOutCoords)}` : "기록 전"),
+          kvLine("퇴근", record.checkOut ? `${calc.timeHM(record.checkOut)}${distanceSuffix(record.checkOutCoords)}${offSiteSuffix(record)}` : "기록 전"),
+          record.offSite && record.checkOut ? kvLine("거리 외 퇴근", "6시 이후 현장 반경 밖에서 기록됨 · 공수·정산은 동일") : null,
           record.earlyLeave && record.checkOut ? kvLine("조퇴 사유", record.earlyLeaveReason || "조퇴") : null,
           record.editLog?.length ? kvLine("수정 이력", `${record.editLog.filter((log) => log.action === "edit").length}회`) : null,
           record.memo ? kvLine("메모", record.memo) : null
@@ -567,6 +568,11 @@ function weekdayLabel(dateKey) {
 
 function distanceSuffix(coords) {
   return coords?.distance != null ? ` · 현장에서 ${calc.fmtDistance(coords.distance)}` : "";
+}
+
+/** 거리 외(6시 이후) 퇴근 표시 — 퇴근 시각 뒤에 작게 붙입니다. */
+function offSiteSuffix(record) {
+  return record.offSite && record.checkOut ? ` · ${calc.offSiteCheckoutLabel(record.checkOut)}` : "";
 }
 
 function kvLine(label, value) {

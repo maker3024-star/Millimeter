@@ -105,7 +105,7 @@ export async function renderAttendance(root, ctx) {
             { class: "status-sub" },
             `${todayRecord.siteName || "현장"} · 공수 ${calc.fmtGongsu(todayRecord.gongsu)}${
               todayRecord.earlyLeave && todayRecord.earlyLeaveReason ? ` · 조퇴 (${todayRecord.earlyLeaveReason})` : ""
-            }`
+            }${todayRecord.offSite && todayRecord.checkOut ? ` · ${calc.offSiteCheckoutLabel(todayRecord.checkOut)}` : ""}`
           )
         )
       ),
@@ -249,6 +249,18 @@ export async function renderAttendance(root, ctx) {
           `지금은 ${calc.timeHM(new Date())}이라 퇴근 버튼이 잠겨 있습니다. ${openLabel} 이후에 누를 수 있고, 일찍 나가야 하면 ‘조퇴’를 눌러 주세요.`
         )
       );
+    } else {
+      /* 18:00 이후에는 현장 반경 200m 밖에서도 퇴근할 수 있습니다(거리 외 퇴근). */
+      const offsiteOpen = calc.isOffsiteCheckoutOpen();
+      buttonCard.append(
+        el(
+          "p",
+          { class: `checkout-offsite ${offsiteOpen ? "checkout-offsite--open" : ""}`.trim(), id: "checkout-offsite-note", "data-open": offsiteOpen ? "1" : "0" },
+          offsiteOpen
+            ? "6시 이후에는 현장 밖에서도 퇴근할 수 있습니다. 거리 밖에서 누르면 ‘거리 외(6시 이후)’로 기록됩니다."
+            : "퇴근은 현장 반경 200m 안에서만 할 수 있습니다. 6시 이후에는 현장 밖에서도 퇴근할 수 있습니다."
+        )
+      );
     }
   } else {
     /* 예전 달력 보기 버튼 자리 — 달력은 하단 ‘일정’ 탭에서 그대로 보므로 공지 진입 버튼으로 씁니다. */
@@ -286,7 +298,7 @@ export async function renderAttendance(root, ctx) {
   const hint = el(
     "p",
     { class: "footnote" },
-    `위치는 출퇴근 버튼을 누를 때와 앱을 열 때 한 번 확인합니다. 근무지 500m 안에 있으면 출근 확인창이, 근무 중인 현장에서 500m 벗어나면 퇴근 확인창이 뜹니다. 퇴근은 ${calc.checkoutOpenLabel()} 이후에 기록할 수 있고, 그 전에 나가야 하면 조퇴로 기록됩니다. 앱이 꺼져 있을 때의 위치를 계속 추적하지 않습니다.`
+    `위치는 출퇴근 버튼을 누를 때와 앱을 열 때 한 번 확인합니다. 근무지 500m 안에 있으면 출근 확인창이, 근무 중인 현장에서 500m 벗어나면 퇴근 확인창이 뜹니다. 퇴근은 ${calc.checkoutOpenLabel()} 이후에 기록할 수 있고, 그 전에 나가야 하면 조퇴로 기록됩니다. 6시(${calc.offsiteCheckoutOpenLabel()}) 이후에는 현장 반경 200m 밖에서도 퇴근할 수 있고 ‘거리 외(6시 이후)’로 표시됩니다(출근은 현장 반경 안에서만 가능). 앱이 꺼져 있을 때의 위치를 계속 추적하지 않습니다.`
   );
   fragment.append(hint);
 
@@ -429,23 +441,24 @@ function restoreButton(button) {
 
 /* ---------------- 위치 확인 모달 ---------------- */
 
-function locationResultBlock({ site, position, verdict }) {
+function locationResultBlock({ site, position, verdict, allowOffSite = false, mode = "checkin" }) {
   const wrap = el("div", { class: "geo-result" });
   const within = verdict.ok;
+  const offSiteOk = !within && allowOffSite;
   wrap.append(
     el(
       "div",
-      { class: `geo-badge ${within ? "geo-badge--ok" : "geo-badge--fail"}` },
-      el("span", { class: "geo-badge__icon", html: within ? icons.check : icons.warn }),
+      { class: `geo-badge ${within ? "geo-badge--ok" : offSiteOk ? "geo-badge--info" : "geo-badge--fail"}` },
+      el("span", { class: "geo-badge__icon", html: within || offSiteOk ? icons.check : icons.warn }),
       el(
         "div",
         {},
-        el("strong", {}, within ? "현장 반경 안입니다" : "현장 반경을 벗어났습니다"),
+        el("strong", {}, within ? "현장 반경 안입니다" : offSiteOk ? "6시 이후 · 현장 밖에서도 퇴근할 수 있습니다" : "현장 반경을 벗어났습니다"),
         el(
           "span",
           {},
           verdict.distance != null
-            ? `현장까지 ${calc.fmtDistance(verdict.distance)} · 허용 ${site?.radius ?? 200}m`
+            ? `현장까지 ${calc.fmtDistance(verdict.distance)} · 허용 ${site?.radius ?? 200}m${offSiteOk ? " · 지금은 6시 이후라 거리 무관" : ""}`
             : verdict.reason
         )
       )
@@ -488,13 +501,39 @@ function locationResultBlock({ site, position, verdict }) {
   }
 
   if (!within) {
-    wrap.append(
-      el(
-        "p",
-        { class: "inline-warn" },
-        "현장에 도착한 뒤 다시 시도해 주세요. GPS 오차가 큰 경우(±50m 이상) 실외에서 한 번 더 측정해 보세요."
-      )
-    );
+    if (offSiteOk) {
+      wrap.append(
+        el(
+          "p",
+          { class: "inline-info", id: "offsite-checkout-note" },
+          `거리 외(6시 이후) 퇴근으로 기록됩니다. 기록 시각은 누른 시각 그대로 저장되고, 공수·정산은 보통 퇴근과 같은 기준으로 계산됩니다.`
+        )
+      );
+    } else if (mode === "checkout") {
+      wrap.append(
+        el(
+          "p",
+          { class: "inline-warn" },
+          "현장 반경 200m 안에서만 퇴근할 수 있습니다. 6시 이후에는 현장 밖에서도 퇴근할 수 있습니다."
+        )
+      );
+    } else if (mode === "early") {
+      wrap.append(
+        el(
+          "p",
+          { class: "inline-warn" },
+          "현장 반경 200m 안에서만 조퇴를 기록할 수 있습니다. 현장에 도착한 뒤 다시 시도해 주세요."
+        )
+      );
+    } else {
+      wrap.append(
+        el(
+          "p",
+          { class: "inline-warn" },
+          "현장에 도착한 뒤 다시 시도해 주세요. GPS 오차가 큰 경우(±50m 이상) 실외에서 한 번 더 측정해 보세요."
+        )
+      );
+    }
   }
   return wrap;
 }
@@ -503,11 +542,15 @@ function kvRow(label, value) {
   return el("div", { class: "kv__row" }, el("dt", {}, label), el("dd", {}, value));
 }
 
-function openConfirmLocation({ title, site, position, verdict, confirmLabel, onConfirm }) {
-  const body = locationResultBlock({ site, position, verdict });
+function openConfirmLocation({ title, site, position, verdict, confirmLabel, onConfirm, allowOffSite = false, mode = "checkin" }) {
+  const body = locationResultBlock({ site, position, verdict, allowOffSite, mode });
   ui.openModal({
     title,
-    subtitle: verdict.ok ? "이 위치로 기록합니다." : "기록할 수 없는 위치입니다.",
+    subtitle: verdict.ok
+      ? "이 위치로 기록합니다."
+      : allowOffSite
+        ? "6시 이후라 현장 밖에서도 기록할 수 있습니다."
+        : "기록할 수 없는 위치입니다.",
     body,
     actions: [
       { label: "닫기", kind: "ghost" },
@@ -515,8 +558,15 @@ function openConfirmLocation({ title, site, position, verdict, confirmLabel, onC
         label: confirmLabel,
         kind: "primary",
         onClick: async () => {
-          if (!verdict.ok) {
-            toast("현장 반경 밖에서는 기록할 수 없습니다.", "error");
+          if (!verdict.ok && !allowOffSite) {
+            toast(
+              mode === "checkout"
+                ? "현장 반경 200m 안에서만 퇴근할 수 있습니다. 6시 이후에는 현장 밖에서도 퇴근할 수 있습니다."
+                : mode === "early"
+                  ? "현장 반경 200m 안에서만 조퇴를 기록할 수 있습니다."
+                  : "현장 반경 밖에서는 기록할 수 없습니다.",
+              "error"
+            );
             return false;
           }
           return onConfirm();
@@ -524,6 +574,24 @@ function openConfirmLocation({ title, site, position, verdict, confirmLabel, onC
       },
     ],
   });
+}
+
+/**
+ * 퇴근 위치 판정 결과로 지금 기록할 수 있는지 결정합니다.
+ *  - 현장 반경 안: 통과 (거리 외 아님)
+ *  - 현장 반경 밖: 한국 시간 18:00 이후이면서 일반 퇴근이면 ‘거리 외(6시 이후)’ 퇴근으로 허용
+ *    (조퇴는 기존처럼 반경 200m 안에서만 허용)
+ */
+function checkoutAccess({ site, verdict, earlyLeave = false, now = new Date() }) {
+  if (!site || verdict.ok) return { allowed: true, offSite: false, reason: "" };
+  if (!earlyLeave && calc.isOffsiteCheckoutOpen(now)) return { allowed: true, offSite: true, reason: "" };
+  return {
+    allowed: false,
+    offSite: false,
+    reason: earlyLeave
+      ? "현장 반경 200m 안에서만 조퇴를 기록할 수 있습니다."
+      : "현장 반경 200m 안에서만 퇴근할 수 있습니다. 6시 이후에는 현장 밖에서도 퇴근할 수 있습니다.",
+  };
 }
 
 function openLocationError(message) {
@@ -573,7 +641,11 @@ async function handleCheckOut({ ctx, record, button, earlyLeave = false }) {
   if (button) restoreButton(button);
 
   const verdict = site ? evaluatePosition({ position, site }) : { ok: true, distance: null, reason: "" };
-  const split = calc.splitWork(record.checkIn, new Date());
+  const now = new Date();
+  /* 18:00 이후에는 현장 반경 밖에서도 퇴근을 기록할 수 있습니다(거리 외(6시 이후) 퇴근). */
+  const access = checkoutAccess({ site, verdict, earlyLeave, now });
+  const allowOffSite = access.allowed && access.offSite;
+  const split = calc.splitWork(record.checkIn, now);
   const summary = el(
     "div",
     { class: "summary-box" },
@@ -581,14 +653,25 @@ async function handleCheckOut({ ctx, record, button, earlyLeave = false }) {
     el(
       "div",
       { class: "summary-box__row" },
-      el("span", {}, earlyLeave ? "조퇴(예정)" : "퇴근(예정)"),
-      el("strong", {}, calc.timeHM(new Date()))
+      el("span", {}, earlyLeave ? "조퇴(예정)" : allowOffSite ? "퇴근(예정) · 거리 외" : "퇴근(예정)"),
+      el("strong", {}, calc.timeHM(now))
     ),
     el("div", { class: "summary-box__row summary-box__row--total" }, el("span", {}, "공수"), el("strong", {}, `${calc.fmtGongsu(split.gongsu)}공수`)),
     el("p", { class: "muted small" }, `정규 ${Math.floor(split.regular / 60)}시간 ${split.regular % 60}분 · 연장 ${Math.floor(split.overtime / 60)}시간 ${split.overtime % 60}분`)
   );
 
-  const body = el("div", {}, locationResultBlock({ site: site || { name: record.siteName, radius: "-" }, position, verdict: site ? verdict : { ok: true, distance: null } }), summary);
+  const body = el(
+    "div",
+    {},
+    locationResultBlock({
+      site: site || { name: record.siteName, radius: "-" },
+      position,
+      verdict: site ? verdict : { ok: true, distance: null },
+      allowOffSite,
+      mode: earlyLeave ? "early" : "checkout",
+    }),
+    summary
+  );
 
   /* 조퇴는 사유를 남깁니다 (기록·정산 화면에서 함께 보입니다) */
   let reason = EARLY_LEAVE_REASONS[0];
@@ -637,7 +720,9 @@ async function handleCheckOut({ ctx, record, button, earlyLeave = false }) {
     subtitle: earlyLeave
       ? "지금 시각으로 조퇴를 기록합니다. 오늘 근무는 여기서 마감됩니다."
       : site
-        ? "퇴근 위치를 확인했습니다."
+        ? allowOffSite
+          ? "6시 이후라 현장 밖에서도 퇴근할 수 있습니다. 지금 누른 시각 그대로 기록됩니다."
+          : "퇴근 위치를 확인했습니다."
         : "현장 정보를 찾지 못해 위치 확인 없이 기록합니다.",
     body,
     actions: [
@@ -646,26 +731,30 @@ async function handleCheckOut({ ctx, record, button, earlyLeave = false }) {
         label: earlyLeave ? "조퇴 기록하기" : "퇴근 기록하기",
         kind: "primary",
         onClick: async (api) => {
-          if (site && !verdict.ok) {
-            toast("현장 반경 밖에서는 기록할 수 없습니다.", "error");
+          /* 누르는 순간의 시각으로 한 번 더 확인합니다 (18:00 을 넘겼으면 거리 외 퇴근으로 허용). */
+          const at = new Date();
+          const asEarlyLeave = earlyLeave || calc.isCheckoutLocked(record.checkIn);
+          const finalAccess = checkoutAccess({ site, verdict, earlyLeave: asEarlyLeave, now: at });
+          if (!finalAccess.allowed) {
+            toast(finalAccess.reason, "error");
             return false;
           }
-          /* 12:00 을 넘긴 뒤라면 그대로 일반 퇴근을 허용하지 않고 조퇴로 남깁니다 */
-          const asEarlyLeave = earlyLeave || calc.isCheckoutLocked(record.checkIn);
           const note = earlyLeave ? ui.$("#early-leave-note", api.body)?.value.trim() || reason : "";
           try {
-            const at = new Date();
             const actual = calc.splitWork(record.checkIn, at);
             await data.checkOutRecord(record, {
               coords: { lat: position.lat, lng: position.lng },
               distance: verdict.distance ?? 0,
               earlyLeave: asEarlyLeave,
               note,
+              offSite: finalAccess.offSite,
             });
             toast(
               asEarlyLeave
                 ? `${calc.timeHM(at)} 조퇴를 기록했습니다. 오늘 공수 ${calc.fmtGongsu(actual.gongsu)}`
-                : `퇴근을 기록했습니다. 오늘 공수 ${calc.fmtGongsu(actual.gongsu)}`
+                : finalAccess.offSite
+                  ? `${calc.timeHM(at)} 거리 외(6시 이후) 퇴근을 기록했습니다. 오늘 공수 ${calc.fmtGongsu(actual.gongsu)}`
+                  : `퇴근을 기록했습니다. 오늘 공수 ${calc.fmtGongsu(actual.gongsu)}`
             );
             ctx.refresh();
           } catch (error) {
@@ -777,7 +866,11 @@ export function dayEvents(record) {
     events.push({
       at: record.checkOut,
       label: record.earlyLeave ? "조퇴" : "퇴근",
-      sub: [record.siteName || "", record.earlyLeave && record.earlyLeaveReason ? record.earlyLeaveReason : ""]
+      sub: [
+        record.siteName || "",
+        record.earlyLeave && record.earlyLeaveReason ? record.earlyLeaveReason : "",
+        record.offSite ? calc.offSiteCheckoutLabel(record.checkOut) : "",
+      ]
         .filter(Boolean)
         .join(" · "),
       kind: "out",

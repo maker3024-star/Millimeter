@@ -89,6 +89,9 @@ export function openRecordEditor({ ctx, record, onSaved } = {}) {
         <textarea class="field__input field__input--area" name="memo" rows="2">${esc(record.memo || "")}</textarea>
       </label>
     </div>
+    ${record.offSite
+      ? `<p class="inline-info" id="edit-offsite-note">6시 이후 현장 반경 밖에서 누른 ‘거리 외’ 퇴근 기록입니다. 퇴근 시각을 고치면 공수가 다시 계산되고, 수정 이력(누가·언제)이 기록에 남습니다.</p>`
+      : ""}
     <div class="preview-box" id="edit-preview"></div>
     <p class="muted small">퇴근 시각이 출근 시각보다 빠르면 다음 날로 처리합니다(철야). 수정 이력이 기록에 남습니다.</p>
   `;
@@ -128,6 +131,7 @@ export function openRecordEditor({ ctx, record, onSaved } = {}) {
     preview.innerHTML = `<div><span>공수</span><strong>${calc.fmtGongsu(split.gongsu)}</strong></div>
       <div><span>근무 시간</span><strong>${times.checkOut ? calc.fmtElapsed(times.checkIn, times.checkOut) : "-"}</strong></div>
       ${values.earlyLeave ? '<div><span>조퇴</span><strong>기록됨</strong></div>' : ""}
+      ${record.offSite ? '<div><span>거리 외</span><strong>유지</strong></div>' : ""}
       ${times.overnight ? '<p class="muted small">퇴근이 다음 날로 처리되었습니다.</p>' : ""}`;
   }
   body.querySelectorAll("input, select, textarea").forEach((field) => field.addEventListener("change", updatePreview));
