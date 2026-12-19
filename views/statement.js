@@ -25,6 +25,13 @@
        · 복사하기 / 공유하기 — 카톡·문자에 붙여넣기 좋은 정돈된 텍스트
        · PDF / 인쇄 — #statement-print-root 로 문서를 인쇄용으로 따로 옮기고
                        @media print 에서 앱 화면·모달을 모두 숨겨 A4 문서로 인쇄·PDF 저장
+   - 보내기 전 확인 단계 (v35):
+       복사하기 / 공유하기 / PDF·인쇄를 누르면 바로 내보내지 않고, 지금 정산서의 단가 기준
+       (평균 단가 30만 원 기준 · 총 공수 × 300,000원 / 실제 단가 기준 · 팀원별 실제 일당 합산)과
+       목공 인건비·총 합계를 큰 글씨로 다시 보여 주는 확인 다이얼로그를 먼저 띄웁니다.
+       ‘이 기준으로 보내기’를 눌러야 진행되고 ‘취소’하면 아무것도 내보내지 않습니다.
+       실제 단가 기준일 때는 평균 단가와 금액이 다르다는 경고를 함께 보여 줍니다.
+       확인 창은 열 때마다 저장된 값이 아니라 현재 고른 단가 기준·금액으로 새로 계산합니다.
    ========================================================================= */
 
 import * as calc from "../lib/calc.js";
@@ -58,6 +65,20 @@ const MODE = {
   consumer: "소비자용",
   company: "업체용",
 };
+
+/** 보내기 전 확인 단계 — 보내기 방식별 문구 */
+const EXPORT_KIND = {
+  copy: "복사할 내용",
+  share: "공유할 정산서",
+  print: "PDF로 만들 정산서",
+};
+
+/** 확인 다이얼로그에 큰 글씨로 보여 줄 단가 기준 설명 — RATE_BASIS 뒤에 괄호로 붙습니다. */
+function rateBasisDetail(basis) {
+  return basis === "actual"
+    ? "(팀원별 실제 일당 합산)"
+    : `(총 공수 × ${calc.fmtWon(AVG_LABOR_RATE)})`;
+}
 
 const EXPENSE_GROUPS = [
   { id: "meal_travel", label: "식비 및 이동경비" },
@@ -878,6 +899,153 @@ export function openStatementModal({
   drawSources();
   redrawSheet();
 
+  /* ---------- 보내기 전 단가 기준 확인 단계 (복사 · 공유 · PDF/인쇄 공통) ---------- */
+  let confirmOverlay = null;
+  let confirmKeyHandler = null;
+
+  function closeConfirm({ restoreFocus = true } = {}) {
+    if (!confirmOverlay) return;
+    const { overlay, previousFocus } = confirmOverlay;
+    confirmOverlay = null;
+    if (confirmKeyHandler) {
+      document.removeEventListener("keydown", confirmKeyHandler, true);
+      confirmKeyHandler = null;
+    }
+    overlay.remove();
+    /* 확인 창만 닫을 때는 정산서 모달의 배경 스크롤 잠금(body.modal-open)을 그대로 둡니다. */
+    if (restoreFocus && previousFocus && document.contains(previousFocus)) {
+      previousFocus.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * 보내기 전 확인 다이얼로그를 엽니다.
+   * 매번 지금 고른 단가 기준과 금액으로 새로 계산해 보여 줍니다(저장 없이 현재 상태 기준).
+   * ‘이 기준으로 보내기’ → onProceed 실행 / ‘취소’·바깥 클릭·Esc → 아무것도 하지 않습니다.
+   */
+  function openConfirm(kind, onProceed) {
+    if (confirmOverlay) return;
+    const exportLabel = EXPORT_KIND[kind] || EXPORT_KIND.copy;
+    const current = buildStatementData({ ...dataInput, rateBasis: state.rateBasis });
+    const basis = current.rateBasis;
+    const stamp = Date.now();
+    const titleId = `statement-confirm-title-${stamp}`;
+    const noticeId = `statement-confirm-notice-${stamp}`;
+    const previousFocus = document.activeElement;
+
+    const basisBlock = el(
+      "div",
+      { class: `statement-confirm__basis statement-confirm__basis--${basis}`, dataset: { basis } },
+      el("p", { class: "statement-confirm__basis-label" }, "단가 기준"),
+      el(
+        "p",
+        { class: "statement-confirm__basis-text" },
+        el("span", { class: "statement-confirm__basis-main" }, `${current.rateBasisLabel} 기준`),
+        " ",
+        el("span", { class: "statement-confirm__basis-sub" }, rateBasisDetail(basis))
+      )
+    );
+
+    const notice = el(
+      "p",
+      { class: `statement-confirm__notice statement-confirm__notice--${basis}`, id: noticeId },
+      basis === "actual"
+        ? "실제 단가(개인별 일당 기준)로 만든 정산서입니다. 평균 단가(30만 원)와 금액이 다르니 한 번 더 확인해 주세요."
+        : "평균 단가 30만 원 기준으로 계산된 정산서입니다. 아래 금액을 한 번 확인해 주세요."
+    );
+
+    const amountRow = (label, value, sub = "", strong = false) =>
+      el(
+        "div",
+        { class: `statement-confirm__amount${strong ? " statement-confirm__amount--total" : ""}` },
+        el(
+          "dt",
+          {},
+          label,
+          sub ? el("span", { class: "statement-confirm__amount-sub" }, sub) : null
+        ),
+        el("dd", {}, value)
+      );
+
+    const amounts = el(
+      "dl",
+      { class: "statement-confirm__amounts" },
+      amountRow(
+        "목공 인건비",
+        calc.fmtWon(current.laborPay),
+        `총 ${calc.fmtGongsu(current.gongsu)}공수 · 연인원 ${current.personDays}명`
+      ),
+      amountRow("총 합계", calc.fmtWon(current.grandTotal), "", true)
+    );
+
+    const cancelBtn = el(
+      "button",
+      { type: "button", class: "btn btn--ghost statement-confirm__cancel", dataset: { action: "cancel" } },
+      "취소"
+    );
+    const proceedBtn = el(
+      "button",
+      { type: "button", class: "btn btn--primary statement-confirm__proceed", dataset: { action: "proceed" } },
+      "이 기준으로 보내기"
+    );
+
+    const dialog = el(
+      "div",
+      {
+        class: "statement-confirm",
+        role: "alertdialog",
+        "aria-modal": "true",
+        "aria-labelledby": titleId,
+        "aria-describedby": noticeId,
+        tabindex: "-1",
+        dataset: { role: "statement-confirm", kind, rate: basis },
+      },
+      el("p", { class: "statement-confirm__kicker" }, exportLabel),
+      el("h2", { class: "statement-confirm__title", id: titleId }, "이 기준으로 보내도 될까요?"),
+      basisBlock,
+      notice,
+      amounts,
+      el("div", { class: "statement-confirm__actions" }, cancelBtn, proceedBtn)
+    );
+    const overlay = el("div", { class: "statement-confirm-backdrop" }, dialog);
+
+    const finish = (proceed) => {
+      closeConfirm();
+      if (proceed) onProceed();
+    };
+    cancelBtn.addEventListener("click", () => finish(false));
+    proceedBtn.addEventListener("click", () => finish(true));
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) finish(false);
+    });
+    confirmKeyHandler = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        finish(false);
+        return;
+      }
+      if (event.key === "Tab") {
+        /* 두 버튼(취소 ↔ 이 기준으로 보내기) 안에서만 포커스가 돕니다. */
+        const focusables = [cancelBtn, proceedBtn];
+        const index = focusables.indexOf(document.activeElement);
+        if (event.shiftKey) {
+          if (index <= 0) {
+            event.preventDefault();
+            proceedBtn.focus();
+          }
+        } else if (index === focusables.length - 1) {
+          event.preventDefault();
+          cancelBtn.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", confirmKeyHandler, true);
+    document.body.append(overlay);
+    confirmOverlay = { overlay, previousFocus };
+    dialog.focus({ preventScroll: true });
+  }
+
   async function copyStatement() {
     const text = buildStatementText(data, { ...state, account: effectiveAccount() });
     if (await copyText(text)) {
@@ -922,17 +1090,18 @@ export function openStatementModal({
     size: "wide",
     body,
     actions: [
-      { label: "복사하기", kind: "ghost", onClick: async () => { await copyStatement(); return false; } },
-      { label: "공유하기", kind: "ghost", onClick: async () => { await shareStatement(); return false; } },
-      { label: "PDF / 인쇄", kind: "primary", onClick: () => { printStatement(); return false; } },
+      { label: "복사하기", kind: "ghost", onClick: () => { openConfirm("copy", copyStatement); return false; } },
+      { label: "공유하기", kind: "ghost", onClick: () => { openConfirm("share", shareStatement); return false; } },
+      { label: "PDF / 인쇄", kind: "primary", onClick: () => { openConfirm("print", printStatement); return false; } },
     ],
   });
 
   api.root.classList.add("modal--statement");
   api.root.querySelector(".modal__foot")?.classList.add("statement-foot");
 
-  /* 모달이 닫히면 인쇄용 문서 자리도 함께 정리합니다. */
+  /* 모달이 닫히면 인쇄용 문서 자리와 열려 있던 확인 창도 함께 정리합니다. */
   const cleanup = () => {
+    closeConfirm({ restoreFocus: false });
     printRoot.remove();
     observer.disconnect();
   };
