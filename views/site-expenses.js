@@ -4,10 +4,11 @@
    - 정산 → 현장 상세의 ‘지출 내역’ 카드(관리자 화면)와
      현장 탭(현장 현황)의 ‘지출 내역’ 모달(팀원·현장 팀장)에서 함께 씁니다.
    - 등록 → 승인 구조:
-       · 일반 팀원이 등록하면 ‘승인 대기(pending)’, 그 현장의 팀장이 등록하면 ‘승인됨(approved)’.
-       · 현장 팀장과 관리자는 승인 대기 건을 ‘승인’ 또는 ‘거절’ 처리할 수 있습니다.
-       · 승인·거절·팀장 직접 등록·수정·삭제는 그 현장의 팀장(leaderUid === 내 uid) 또는 관리자.
-       · 일반 팀원은 본인이 올린 ‘승인 대기’ 건만 수정·삭제할 수 있습니다.
+       · 그 현장의 팀장이 등록하면 ‘승인됨(approved)’, 그 현장의 근무자(팀장 아님)가 등록하면 ‘승인 대기(pending)’.
+       · 승인 대기 건을 ‘승인’ 또는 ‘거절’ 처리할 수 있는 사람은 그 현장의 팀장(leaderUid === 내 uid)만.
+         (관리자라도 그 현장의 팀장이 아니면 승인·거절·수정·삭제·추가를 할 수 없습니다)
+       · 그 현장의 근무자(팀장 아님)는 지출 추가와 본인이 올린 ‘승인 대기’ 건의 수정·삭제만 가능.
+       · 그 현장의 팀장도 근무자도 아니면(관리자 포함) 조회만 할 수 있습니다.
    - 정산 합계에는 ‘승인됨(approved)’ 지출만 더합니다.
    - 일당·급여 정보는 이 화면에 넣지 않습니다.
    ========================================================================= */
@@ -15,7 +16,7 @@
 import * as data from "../lib/data.js";
 import * as calc from "../lib/calc.js";
 import * as ui from "../lib/ui.js";
-import { canManageSiteExpenses, canReviewSiteExpenses, isAdminUser } from "../lib/permissions.js";
+import { canManageSiteExpenses, canReviewSiteExpenses, isSiteWorker, canAddSiteExpense, isAdminUser } from "../lib/permissions.js";
 
 const { el, esc, toast } = ui;
 
@@ -132,7 +133,9 @@ export function expenseSummaryBlock(list = []) {
   );
 }
 
-/** 지금 화면 사용자가 이 지출 한 건에 할 수 있는 동작 */
+/** 지금 화면 사용자가 이 지출 한 건에 할 수 있는 동작
+ *  - 그 현장의 팀장: 승인·거절·수정·삭제 모두
+ *  - 그 외: 본인이 올린 ‘승인 대기’ 건만 수정·삭제 (근무자도 승인·거절 불가) */
 export function expenseRowActions(ctx, site, expense) {
   const uid = ctx?.profile?.uid || "";
   if (canReviewSiteExpenses(ctx, site)) {
@@ -142,12 +145,11 @@ export function expenseRowActions(ctx, site, expense) {
   return { canReview: false, canEdit: ownPending, canDelete: ownPending };
 }
 
-/** 이 현장에 새 지출을 등록할 수 있는지 — 현장 팀장(바로 승인) · 관리자 · 일반 팀원(승인 대기) 모두 가능 */
+/** 이 현장에 새 지출을 등록할 수 있는지 — 그 현장의 팀장(바로 승인) 또는 그 현장의 근무자(승인 대기)만.
+ *  관리자라도 그 현장의 팀장도 근무자도 아니면 추가할 수 없습니다(조회만). */
 export function canAddExpenseFor(ctx, site) {
-  if (!site || !ctx?.profile?.uid) return false;
-  /* 그 현장의 팀장·관리자도, 일반 팀원도 본인 지출은 등록할 수 있습니다.
-     (팀장이면 바로 승인, 그 외는 승인 대기로 들어갑니다) */
-  return true;
+  if (!ctx?.profile?.uid) return false;
+  return canAddSiteExpense(ctx, site);
 }
 
 /** 지출 한 줄 — 분류 배지 · 상태 배지 · 금액 · 내용 · 지출한 팀원/날짜 · [승인/거절/수정/삭제] */
@@ -245,7 +247,7 @@ export function openExpenseEditor({ ctx, site, month, expense = null, onSaved = 
   const myUid = ctx?.profile?.uid || "";
   const myName = ctx?.profile?.name || "";
   const isLeader = canManageSiteExpenses(ctx, site);
-  /* 팀장이거나 관리자면 모든 지출을 승인·수정·삭제할 수 있습니다. */
+  /* 승인·거절·수정·삭제는 그 현장의 팀장만. 근무자(팀장 아님)는 추가와 본인 승인 대기 건 수정만 합니다. */
   const isManager = canReviewSiteExpenses(ctx, site);
   const ownPending = Boolean(expense) && expense.uid === myUid && statusOf(expense) === "pending";
   const allowed = isEdit ? isManager || ownPending : canAddExpenseFor(ctx, site);
@@ -253,9 +255,7 @@ export function openExpenseEditor({ ctx, site, month, expense = null, onSaved = 
     toast(
       isEdit
         ? "승인 대기 중인 본인 지출만 수정할 수 있습니다."
-        : isLeader
-          ? "지출을 저장할 수 없습니다."
-          : "현장 지출은 그 현장의 팀장만 추가할 수 있습니다.",
+        : "현장 지출은 그 현장의 근무자나 팀장만 추가할 수 있습니다.",
       "error"
     );
     return null;
@@ -298,9 +298,7 @@ export function openExpenseEditor({ ctx, site, month, expense = null, onSaved = 
 
   const subtitle = isLeader
     ? `${site.name} · ${calc.monthLabel(viewMonth)} · 팀장 등록은 바로 승인됩니다.`
-    : isAdminUser(ctx)
-      ? `${site.name} · ${calc.monthLabel(viewMonth)} · 추가한 지출은 승인 대기로 등록되며, 바로 아래에서 승인할 수 있습니다.`
-      : `${site.name} · ${calc.monthLabel(viewMonth)} · 팀장 승인 후 정산에 반영됩니다.`;
+    : `${site.name} · ${calc.monthLabel(viewMonth)} · 팀장 승인 후 정산에 반영됩니다.`;
 
   return ui.openModal({
     title: isEdit ? "지출 수정" : "지출 추가",
@@ -355,7 +353,6 @@ export function openExpenseEditor({ ctx, site, month, expense = null, onSaved = 
             );
             if (isEdit) toast("지출 내역을 수정했습니다.");
             else if (isLeader) toast("지출 내역을 추가했습니다.");
-            else if (isAdminUser(ctx)) toast("지출을 승인 대기로 등록했습니다. 바로 아래에서 승인할 수 있습니다.");
             else toast("지출을 등록했습니다. 팀장 승인 후 정산에 반영됩니다.");
             if (typeof onSaved === "function") await onSaved();
             /* 등록·수정으로 승인 대기 건수가 바뀌면 탭 배지에도 바로 반영합니다. */
@@ -371,10 +368,10 @@ export function openExpenseEditor({ ctx, site, month, expense = null, onSaved = 
   });
 }
 
-/** 현장 팀장·관리자: 승인 대기 지출을 승인/거절 (거절은 확인창) */
+/** 현장 팀장: 승인 대기 지출을 승인/거절 (거절은 확인창) */
 export async function reviewExpenseWithConfirm({ ctx, site, expense, action, onDone = null }) {
   if (!canReviewSiteExpenses(ctx, site)) {
-    toast("현장 지출 승인·거절은 그 현장의 팀장이나 관리자만 할 수 있습니다.", "error");
+    toast("현장 지출 승인·거절은 그 현장의 팀장만 할 수 있습니다.", "error");
     return false;
   }
   if (!expense || statusOf(expense) !== "pending") return false;
@@ -404,13 +401,13 @@ export async function reviewExpenseWithConfirm({ ctx, site, expense, action, onD
   }
 }
 
-/** 삭제 확인 후 지출 삭제 — 그 현장의 팀장·관리자, 또는 본인이 올린 승인 대기 건만 */
+/** 삭제 확인 후 지출 삭제 — 그 현장의 팀장, 또는 본인이 올린 승인 대기 건만 */
 export async function deleteExpenseWithConfirm({ ctx, site, expense, onDeleted = null }) {
   const uid = ctx?.profile?.uid || "";
   const isLeader = canReviewSiteExpenses(ctx, site);
   const ownPending = Boolean(uid) && expense.uid === uid && statusOf(expense) === "pending";
   if (!isLeader && !ownPending) {
-    toast("승인 대기 중인 본인 지출만 삭제할 수 있습니다.", "error");
+    toast("현장 지출 삭제는 그 현장의 팀장만 할 수 있습니다(본인은 승인 대기 건만).", "error");
     return false;
   }
   const ok = await ui.confirmDialog({
@@ -435,8 +432,9 @@ export async function deleteExpenseWithConfirm({ ctx, site, expense, onDeleted =
 /**
  * 현장 탭의 ‘지출 내역’ 모달.
  *  - 현장 팀장: 그 현장의 모든 지출(팀원 이름·상태) — 승인/거절, 바로 등록(+ 승인), 수정·삭제
- *  - 일반 팀원: 본인이 올린 지출만 — 등록(승인 대기), 승인 대기 건만 수정·삭제
- *  - 관리자(팀장 아님): 조회만
+ *  - 그 현장 근무자(팀장 아님): 본인이 올린 지출만 — 등록(승인 대기), 승인 대기 건만 수정·삭제
+ *  - 관리자(팀장 아님): 조회만 (관리자는 보통 ‘정산 → 현장 상세’ 카드에서 봅니다)
+ *  - 그 현장 근무자도 팀장도 아니면: 본인 지출만 조회, 추가 불가
  *  - 일당·급여는 보여 주지 않습니다.
  */
 export function openSiteExpensesModal(ctx, site) {
@@ -446,6 +444,7 @@ export function openSiteExpensesModal(ctx, site) {
   const uid = ctx?.profile?.uid || "";
   const viewAll = isLeader || admin;
   const canAdd = canAddExpenseFor(ctx, site);
+  const worker = isSiteWorker(ctx, site);
 
   let month = calc.thisMonthKey();
   let list = [];
@@ -455,8 +454,10 @@ export function openSiteExpensesModal(ctx, site) {
   const subtitle = isLeader
     ? "팀원 지출을 승인·거절할 수 있습니다 · 여기서 바로 등록한 지출은 승인됩니다."
     : admin
-      ? `현재 팀장: ${site.leaderName || "미지정"} · 관리자는 승인·거절할 수 있습니다.`
-      : "내가 올린 지출만 보입니다 · 팀장 승인 후 정산에 반영됩니다.";
+      ? `현재 팀장: ${site.leaderName || "미지정"} · 관리자는 조회만 할 수 있습니다.`
+      : worker
+        ? "내가 올린 지출만 보입니다 · 팀장 승인 후 정산에 반영됩니다."
+        : `현재 팀장: ${site.leaderName || "미지정"} · 지출 추가는 현장 근무자만 할 수 있습니다.`;
 
   const api = ui.openModal({
     title: `${site.name} 지출 내역`,

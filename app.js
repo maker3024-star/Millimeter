@@ -141,10 +141,10 @@ function leaderPendingOf(uid) {
 /**
  * 지출 자료를 새로 읽어 옵니다. (알림 배지 계산용)
  *  - 내가 올린 지출: 승인/거절 결과 반응 확인
- *  - 관리자: 모든 현장의 승인 대기 지출(정산 탭 배지).
- *    관리자의 지출 승인·거절은 ‘현장 관리’가 아니라 ‘정산 → 현장 상세’ 카드에서 하므로
- *    현장 탭 배지에는 팀장 지출 대기를 넣지 않습니다.
- *  - 일반 팀원이 현장 팀장이면: 내가 팀장인 현장의 승인 대기 지출(현장 현황의 ‘지출 내역’ 모달에서 처리)
+ *  - 내가 팀장인 현장의 승인 대기 지출(leaderPending):
+ *      · 관리자: 내가 팀장인 현장의 pending 만 ‘정산’ 탭 배지로 셉니다.
+ *        (관리자라도 팀장이 아닌 현장의 pending 지출은 승인할 수 없으므로 세지 않습니다)
+ *      · 일반 팀원이 현장 팀장이면: 내가 팀장인 현장의 승인 대기 지출(현장 현황의 ‘지출 내역’ 모달에서 처리)
  */
 export async function reloadAlerts() {
   const profile = state.profile;
@@ -162,21 +162,24 @@ export async function reloadAlerts() {
   const myExpenses = Array.isArray(myExpensesRaw) ? myExpensesRaw : [];
   const allPending = Array.isArray(allPendingRaw) ? allPendingRaw : null;
 
+  const ledSiteIds = (state.sites || [])
+    .filter((site) => site && site.id && site.leaderUid === uid)
+    .map((site) => site.id);
+
   let leaderPending = [];
-  if (!admin) {
-    const ledSiteIds = (state.sites || [])
-      .filter((site) => site && site.id && site.leaderUid === uid)
-      .map((site) => site.id);
-    if (ledSiteIds.length && typeof data.listSiteExpenses === "function") {
-      const lists = await Promise.all(ledSiteIds.map((siteId) => safeCall(() => data.listSiteExpenses(siteId), "[alerts] 현장 지출")));
-      const seen = new Map();
-      for (const list of lists) {
-        for (const item of Array.isArray(list) ? list : []) {
-          if (item && item.id && item.status === "pending") seen.set(item.id, item);
-        }
+  if (admin && allPending) {
+    /* 관리자: 전체 pending 중 ‘내가 팀장인 현장’의 것만 승인할 수 있습니다. */
+    const ledSet = new Set(ledSiteIds);
+    leaderPending = allPending.filter((item) => item && item.siteId && ledSet.has(item.siteId) && item.status === "pending");
+  } else if (!admin && ledSiteIds.length && typeof data.listSiteExpenses === "function") {
+    const lists = await Promise.all(ledSiteIds.map((siteId) => safeCall(() => data.listSiteExpenses(siteId), "[alerts] 현장 지출")));
+    const seen = new Map();
+    for (const list of lists) {
+      for (const item of Array.isArray(list) ? list : []) {
+        if (item && item.id && item.status === "pending") seen.set(item.id, item);
       }
-      leaderPending = [...seen.values()];
     }
+    leaderPending = [...seen.values()];
   }
 
   state.alertData = {
@@ -200,7 +203,6 @@ function computeBadgeCounts() {
     unseenNotices: unseenNoticeCount(state.notices),
     myExpenses: state.alertData?.myExpenses || [],
     leaderPending: leaderPendingOf(uid),
-    allPending: state.alertData?.pendingExpensesAll || [],
   });
 }
 
