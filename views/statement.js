@@ -14,8 +14,13 @@
          다른 팀원들의 계좌번호는 절대 넣지 않습니다.
    - 양식 모드 두 가지:
        · 소비자용 — 간편 요약: 목공 인건비 · 식비 및 이동경비 · 부자재 및 기타잡비 · 총 합계
-       · 업체용   — 위 요약 + 날짜별 출역 인원·공수 + 지출 세부 내역(날짜·내용·금액, 승인분)
+       · 업체용   — 위 요약 + 날짜별 출역 인원·공수·금액 + 지출 세부 내역(날짜·내용·금액, 승인분)
                     (출역자 이름은 옵션으로 포함 여부를 고를 수 있습니다 — 기본 숨김)
+   - 단가 기준 두 가지 (모달을 열 때마다 기본 ‘평균 단가 30만 원’):
+       · 평균 단가 30만 원 — 목공 인건비 = 총 공수 × AVG_LABOR_RATE(300,000원). 소비자·업체 청구 기본값.
+       · 실제 단가         — 팀원별 (공수 × 연차별 실제 일당) 합 + 반장 수당 (v33까지의 계산 그대로).
+       어느 기준이든 개인별 일당 금액·이름별 단가·반장 수당 명목은 문서에 표시하지 않고,
+       업체용 날짜별 행에도 그날 합산 금액만 보여 줍니다.
    - 전달 방법 두 가지:
        · 복사하기 / 공유하기 — 카톡·문자에 붙여넣기 좋은 정돈된 텍스트
        · PDF / 인쇄 — #statement-print-root 로 문서를 인쇄용으로 따로 옮기고
@@ -29,6 +34,25 @@ const { el, toast } = ui;
 
 /** 일당이 등록되지 않은 팀원의 계산 기준 — settle.js 와 같은 기본 일당(내부 계산용, 문서에는 표시 안 함) */
 const DEFAULT_WAGE = 300000;
+
+/**
+ * 소비자·업체에게 내보내는 정산서의 ‘평균 단가’ 기준 — 1공수 = 300,000원 (고정 상수).
+ * 팀원마다 연차별 실제 일당(dailyWage)이 달라도 외부 청구용 정산서는 이 평균 단가로
+ * ‘총 공수 × AVG_LABOR_RATE’ 한 금액만 계산합니다. (내부 정산 settle.js 는 실제 일당 그대로)
+ * 나중에 평균 단가를 바꾸려면 이 값 한 곳만 고치면 됩니다. (화면 설정 UI 없음)
+ */
+export const AVG_LABOR_RATE = 300000;
+
+/** 정산서 단가 기준 — average(평균 단가 30만 원, 기본) / actual(팀원별 실제 단가) */
+const RATE_BASIS = {
+  average: "평균 단가 30만 원",
+  actual: "실제 단가",
+};
+
+/** 평균 단가 기준 목공 인건비 — 총 공수 × AVG_LABOR_RATE */
+export function averageLaborPay(gongsu) {
+  return Math.round((Number(gongsu) || 0) * AVG_LABOR_RATE);
+}
 
 const MODE = {
   consumer: "소비자용",
@@ -91,9 +115,11 @@ export function leaderAccountText(ctx, site) {
 
 /**
  * 정산서에 들어갈 금액·내역을 계산합니다.
- *  - 인건비: 사람별 (공수 × 일당) 합 + 반장 수당을 합산한 ‘목공 인건비’ 한 금액(내부 명목은 나누지 않음)
+ *  - 인건비: 단가 기준(rateBasis)에 따라 둘 중 하나
+ *      · average(기본) — 총 공수 × AVG_LABOR_RATE(300,000원). 소비자·업체 청구용 평균 단가.
+ *      · actual        — 팀원별 (공수 × 연차별 실제 일당) 합 + 반장 수당 (v33까지의 계산 그대로).
+ *    어느 기준이든 개인별 일당·반장 수당 같은 내부 명목은 문서에 따로 나누지 않습니다.
  *  - 지출: 기간 안의 ‘승인된(approved)’ 지출만. 승인 대기(pending)·거절(rejected)은 넣지 않습니다.
- *  - 금액은 모두 관리자 화면의 현장 상세(이 달 전체)와 같은 셈법입니다.
  */
 export function buildStatementData({
   ctx,
@@ -105,18 +131,26 @@ export function buildStatementData({
   records = [],
   expenses = [],
   now = new Date(),
+  rateBasis = "average",
 } = {}) {
   const members = Array.isArray(ctx?.members) ? ctx.members : [];
   const from = start || "";
   const to = end || start || "";
   const inPeriod = (dateKey) => Boolean(dateKey) && dateKey >= from && dateKey <= to;
+  const basis = rateBasis === "actual" ? "actual" : "average";
 
   const nameOf = (record) =>
     members.find((m) => m.uid === record.uid)?.name || record.memberName || "(이름 없음)";
+  const dateOf = (record) => record.date || calc.dayKey(record.checkIn);
+  /** 팀원의 실제 일당 — 등록되지 않았으면 기본 일당. 개인 금액은 문서에 따로 표시하지 않습니다. */
+  const wageOf = (record) => {
+    const member = members.find((m) => m.uid === record.uid) || null;
+    return Number(member?.dailyWage) || DEFAULT_WAGE;
+  };
 
   /* 이 기간의 기록 — 출근 기록이 있는 것만, 공수는 퇴근까지 마친 기록만 셉니다. */
   const periodRecords = (Array.isArray(records) ? records : []).filter(
-    (record) => record && record.checkIn && inPeriod(record.date || calc.dayKey(record.checkIn))
+    (record) => record && record.checkIn && inPeriod(dateOf(record))
   );
   const closed = periodRecords.filter((record) => record.checkOut);
 
@@ -126,28 +160,42 @@ export function buildStatementData({
     if (!byWorker.has(key)) byWorker.set(key, { uid: record.uid || "", gongsu: 0 });
     byWorker.get(key).gongsu += Number(record.gongsu) || 0;
   }
-  let basicPay = 0;
-  for (const worker of byWorker.values()) {
-    const member = members.find((m) => m.uid === worker.uid) || null;
-    basicPay += Math.round(worker.gongsu * (member?.dailyWage || DEFAULT_WAGE));
-  }
-  const leaderDays = closed.filter((record) => record.leaderWork).length;
-  const pay = calc.payWithAllowance(basicPay, leaderDays);
-  const laborPay = pay.totalPay;
-
   const gongsu = closed.reduce((sum, record) => sum + (Number(record.gongsu) || 0), 0);
   const personDays = closed.length;
 
-  /* 날짜별 출역 — 날짜 오름차순 */
-  const dates = [...new Set(closed.map((record) => record.date || calc.dayKey(record.checkIn)).filter(Boolean))].sort();
+  /* 평균 단가 기준 — 총 공수 × 300,000원 */
+  const laborPayAverage = averageLaborPay(gongsu);
+
+  /* 실제 단가 기준 — v33까지의 계산 그대로: 팀원별 (공수 × 실제 일당) 합 + 반장 수당 */
+  let actualBasicPay = 0;
+  for (const worker of byWorker.values()) {
+    const member = members.find((m) => m.uid === worker.uid) || null;
+    actualBasicPay += Math.round(worker.gongsu * (Number(member?.dailyWage) || DEFAULT_WAGE));
+  }
+  const leaderDays = closed.filter((record) => record.leaderWork).length;
+  const laborPayActual = calc.payWithAllowance(actualBasicPay, leaderDays).totalPay;
+  const laborPay = basis === "actual" ? laborPayActual : laborPayAverage;
+
+  /* 날짜별 출역 — 날짜 오름차순. 날짜별 금액도 고른 단가 기준의 합산 금액만 계산합니다. */
+  const dates = [...new Set(closed.map(dateOf).filter(Boolean))].sort();
   const daily = dates.map((dateKey) => {
-    const rows = closed.filter((record) => (record.date || calc.dayKey(record.checkIn)) === dateKey);
+    const rows = closed.filter((record) => dateOf(record) === dateKey);
+    const dayGongsu = rows.reduce((sum, record) => sum + (Number(record.gongsu) || 0), 0);
+    const dayAverage = averageLaborPay(dayGongsu);
+    const dayLeaderDays = rows.filter((record) => record.leaderWork).length;
+    const dayActual = Math.round(
+      rows.reduce((sum, record) => sum + (Number(record.gongsu) || 0) * wageOf(record), 0) +
+        calc.leaderAllowanceAmount(dayLeaderDays)
+    );
     return {
       date: dateKey,
       label: dayLabel(dateKey),
       count: rows.length,
-      gongsu: rows.reduce((sum, record) => sum + (Number(record.gongsu) || 0), 0),
+      gongsu: dayGongsu,
       names: [...new Set(rows.map(nameOf))],
+      amountAverage: dayAverage,
+      amountActual: dayActual,
+      amount: basis === "actual" ? dayActual : dayAverage,
     };
   });
 
@@ -181,7 +229,11 @@ export function buildStatementData({
     gongsu,
     personDays,
     workerCount: byWorker.size,
+    rateBasis: basis,
+    rateBasisLabel: RATE_BASIS[basis],
     laborPay,
+    laborPayAverage,
+    laborPayActual,
     mealTotal,
     materialsTotal,
     grandTotal: laborPay + mealTotal + materialsTotal,
@@ -215,11 +267,16 @@ export function buildStatementText(data, { mode = "consumer", includeNames = fal
     lines.push("");
     lines.push("■ 날짜별 출역 내역");
     if (data.daily.length) {
+      lines.push(`· 단가 기준: ${data.rateBasisLabel}`);
       for (const row of data.daily) {
         const names = includeNames && row.names.length ? ` (${row.names.join(", ")})` : "";
-        lines.push(`· ${row.label}: ${row.count}명 · ${calc.fmtGongsu(row.gongsu)}공수${names}`);
+        lines.push(
+          `· ${row.label}: ${row.count}명 · ${calc.fmtGongsu(row.gongsu)}공수 · ${calc.fmtWon(row.amount)}${names}`
+        );
       }
-      lines.push(`· 합계: ${data.personDays}명 · ${calc.fmtGongsu(data.gongsu)}공수`);
+      lines.push(
+        `· 합계: ${data.personDays}명 · ${calc.fmtGongsu(data.gongsu)}공수 · ${calc.fmtWon(data.laborPay)}`
+      );
     } else {
       lines.push("· 출역 기록이 없습니다.");
     }
@@ -328,7 +385,8 @@ export function statementSheetElement(data, { mode = "consumer", includeNames = 
             { class: "statement-daily__row" },
             el("td", { class: "statement-table__date" }, row.label),
             el("td", { class: "statement-table__num" }, `${row.count}명`),
-            el("td", { class: "statement-table__num statement-table__strong" }, `${calc.fmtGongsu(row.gongsu)}공수`)
+            el("td", { class: "statement-table__num statement-table__strong" }, `${calc.fmtGongsu(row.gongsu)}공수`),
+            el("td", { class: "statement-table__num statement-table__strong" }, calc.fmtWon(row.amount))
           );
           if (!includeNames || !row.names.length) return [main];
           return [
@@ -336,11 +394,11 @@ export function statementSheetElement(data, { mode = "consumer", includeNames = 
             el(
               "tr",
               { class: "statement-daily__names" },
-              el("td", { colspan: "3" }, `출역: ${row.names.join(", ")}`)
+              el("td", { colspan: "4" }, `출역: ${row.names.join(", ")}`)
             ),
           ];
         })
-      : [el("tr", {}, el("td", { class: "statement-table__empty", colspan: "3" }, "이 기간에 출역 기록이 없습니다."))];
+      : [el("tr", {}, el("td", { class: "statement-table__empty", colspan: "4" }, "이 기간에 출역 기록이 없습니다."))];
 
     const dailyTable = el(
       "table",
@@ -353,7 +411,8 @@ export function statementSheetElement(data, { mode = "consumer", includeNames = 
           {},
           el("th", { scope: "col" }, "날짜"),
           el("th", { scope: "col", class: "statement-table__num" }, "인원"),
-          el("th", { scope: "col", class: "statement-table__num" }, "공수")
+          el("th", { scope: "col", class: "statement-table__num" }, "공수"),
+          el("th", { scope: "col", class: "statement-table__num" }, "금액")
         )
       ),
       el("tbody", {}, ...dailyRows),
@@ -365,7 +424,8 @@ export function statementSheetElement(data, { mode = "consumer", includeNames = 
           {},
           el("td", {}, "합계"),
           el("td", { class: "statement-table__num" }, `${data.personDays}명`),
-          el("td", { class: "statement-table__num" }, `${calc.fmtGongsu(data.gongsu)}공수`)
+          el("td", { class: "statement-table__num" }, `${calc.fmtGongsu(data.gongsu)}공수`),
+          el("td", { class: "statement-table__num" }, calc.fmtWon(data.laborPay))
         )
       )
     );
@@ -374,7 +434,12 @@ export function statementSheetElement(data, { mode = "consumer", includeNames = 
       el(
         "section",
         { class: "statement-section statement-daily" },
-        el("h2", { class: "statement-section__title" }, "날짜별 출역 내역"),
+        el(
+          "h2",
+          { class: "statement-section__title" },
+          "날짜별 출역 내역",
+          el("span", { class: "statement-section__note" }, `${data.rateBasisLabel} 기준 · 개인별 금액 없음`)
+        ),
         dailyTable
       )
     );
@@ -521,7 +586,8 @@ export function openStatementModal({
   const from = start || bounds.first;
   const to = end || bounds.last;
 
-  const data = buildStatementData({ ctx, site, siteName, month, start: from, end: to, records, expenses, now });
+  const dataInput = { ctx, site, siteName, month, start: from, end: to, records, expenses, now };
+  let data = buildStatementData({ ...dataInput, rateBasis: "average" });
 
   /* 입금 계좌 — 그 현장 팀장의 계좌(자동 연동)와 현재 로그인한 관리자(나)의 계좌.
      팀장 계좌가 있으면 기본으로 팀장 계좌를 채우고, 없으면 빈칸으로 두고 ‘내 계좌’ 버튼으로 고를 수 있습니다. */
@@ -530,6 +596,7 @@ export function openStatementModal({
   const sameAccount = Boolean(leaderAccount && myAccount && leaderAccount === myAccount);
   const state = {
     mode: "consumer",
+    rateBasis: "average", /* 단가 기준 — 모달을 열 때마다 평균 단가 30만 원(기본)으로 시작합니다. */
     includeNames: false,
     memo: "",
     source: leaderAccount ? "leader" : "",
@@ -550,6 +617,51 @@ export function openStatementModal({
     role: "tablist",
     "aria-label": "정산서 양식 모드",
   });
+
+  /* ---------- 단가 기준 (평균 단가 30만 원 ↔ 실제 단가) ---------- */
+  const rateDesc = el("p", { class: "statement-mode-desc" });
+  const rateBar = el("div", {
+    class: "segmented statement-ratebar",
+    role: "tablist",
+    "aria-label": "정산서 단가 기준",
+  });
+
+  function rateButton(id) {
+    const active = state.rateBasis === id;
+    return el(
+      "button",
+      {
+        class: `segmented__item ${active ? "is-active" : ""}`.trim(),
+        type: "button",
+        role: "tab",
+        "aria-selected": active ? "true" : "false",
+        dataset: { rate: id },
+        onclick: () => {
+          if (state.rateBasis === id) return;
+          state.rateBasis = id;
+          drawRateBar();
+          redrawSheet();
+        },
+      },
+      RATE_BASIS[id]
+    );
+  }
+
+  function drawRateBar() {
+    rateBar.replaceChildren(rateButton("average"), rateButton("actual"));
+    rateDesc.textContent =
+      state.rateBasis === "actual"
+        ? "실제 단가 — 팀원별 연차별 실제 일당을 합산한 금액 · 개인별 금액은 표시되지 않습니다."
+        : `평균 단가 30만 원 — 총 공수 × ${calc.fmtWon(AVG_LABOR_RATE)} · 소비자·업체 청구 기본값입니다.`;
+  }
+
+  const rateField = el(
+    "div",
+    { class: "statement-rate" },
+    el("span", { class: "field__label statement-rate__label" }, "단가 기준"),
+    rateBar,
+    rateDesc
+  );
 
   function modeButton(id) {
     const active = state.mode === id;
@@ -743,6 +855,7 @@ export function openStatementModal({
   const body = el(
     "div",
     { class: "statement-modal" },
+    rateField,
     modeBar,
     modeDesc,
     optionRow,
@@ -752,11 +865,14 @@ export function openStatementModal({
   );
 
   function redrawSheet() {
+    /* 고른 단가 기준으로 금액·날짜별 내역을 다시 계산해 미리보기와 인쇄본을 함께 그립니다. */
+    data = buildStatementData({ ...dataInput, rateBasis: state.rateBasis });
     const sheet = statementSheetElement(data, { ...state, account: effectiveAccount() });
     sheetHost.replaceChildren(sheet);
     printRoot.replaceChildren(sheet.cloneNode(true));
   }
 
+  drawRateBar();
   drawModeBar();
   drawOptionRow();
   drawSources();

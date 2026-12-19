@@ -4284,6 +4284,27 @@ img.brand-mark--lg {
   word-break: keep-all;
 }
 
+/* 단가 기준 선택 (평균 단가 30만 원 ↔ 실제 단가) */
+.statement-rate {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.statement-rate__label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+
+.statement-ratebar .segmented__item {
+  min-height: 38px;
+  padding: 5px 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
 .statement-options {
   display: flex;
   flex-direction: column;
@@ -4607,7 +4628,18 @@ img.brand-mark--lg {
   color: var(--muted);
 }
 
-/* 날짜별 출역 내역 */
+/* 날짜별 출역 내역 — 날짜·인원·공수·금액 4칸이 360px에서도 넘치지 않게 */
+.statement-table--daily th,
+.statement-table--daily td {
+  font-size: 12px;
+  padding-left: 1px;
+  padding-right: 1px;
+}
+
+.statement-table--daily thead th {
+  font-size: 10.5px;
+}
+
 .statement-table--daily tfoot td {
   padding-top: 7px;
   border-top: 1.5px solid var(--line-strong);
@@ -4822,6 +4854,17 @@ img.brand-mark--lg {
   }
 
   #statement-print-root .statement-table thead th {
+    font-size: 8.5pt;
+  }
+
+  /* 화면용 날짜별 4칸 표 글자 크기를 인쇄에서는 본문 크기로 되돌립니다 */
+  #statement-print-root .statement-table--daily th,
+  #statement-print-root .statement-table--daily td {
+    font-size: 10pt;
+    padding: 5px 4px;
+  }
+
+  #statement-print-root .statement-table--daily thead th {
     font-size: 8.5pt;
   }
 
